@@ -1,0 +1,8 @@
+{
+  "api_key": "",
+  "api_endpoint": "https://api-inference.huggingface.co/models/kuning233/wav2lip-hf",
+  "fallback_on_error": true,
+  "auto_fallback": true,
+  "keep_project": true,
+  "retry_attempts": 2
+}

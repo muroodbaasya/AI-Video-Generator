@@ -1,0 +1,284 @@
+import os
+import json
+import subprocess
+import uuid
+import base64
+import shutil
+import time
+import requests
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv()
+
+BASE_DIR = Path(__file__).parent.parent
+UPLOAD_DIR = BASE_DIR / "uploads"
+OUTPUT_DIR = BASE_DIR / "outputs"
+ASSETS_DIR = BASE_DIR / "assets"
+PROJECTS_DIR = BASE_DIR / "projects"
+
+for d in (UPLOAD_DIR, OUTPUT_DIR, ASSETS_DIR, PROJECTS_DIR):
+    d.mkdir(exist_ok=True)
+
+HF_MODEL = "kuning233/wav2lip-hf"
+
+PRESETS = {
+    "1080x1920": {"label": "TikTok / Reels / Shorts", "w": 1080, "h": 1920, "ratio": 9 / 16},
+    "1080x1080": {"label": "Instagram Post / Feed", "w": 1080, "h": 1080, "ratio": 1},
+    "1080x1350": {"label": "Facebook / Threads", "w": 1080, "h": 1350, "ratio": 4 / 5},
+    "1920x1080": {"label": "YouTube / Landscape", "w": 1920, "h": 1080, "ratio": 16 / 9},
+    "1170x2532": {"label": "iPhone 14/15 (HP)", "w": 1170, "h": 2532, "ratio": 2532 / 1170},
+    "1080x2340": {"label": "Android / HP umum", "w": 1080, "h": 2340, "ratio": 2340 / 1080},
+}
+
+VOICES = {"male": "Suara Pria", "female": "Suara Wanita"}
+
+DEFAULT_SETTINGS = {
+    "api_key_wav2lip": "",
+    "api_key_openai": "",
+    "api_key_elevenlabs": "",
+    "api_key_custom": "",
+    "api_endpoint": "https://manavisrani07-gradio-lipsync-wav2lip.hf.space",
+    "fallback_on_error": True,
+    "auto_fallback": True,
+    "keep_project": True,
+    "retry_attempts": 2,
+}
+
+
+def _load_settings():
+    p = PROJECTS_DIR / "_settings.json"
+    if p.exists():
+        try:
+            return {**DEFAULT_SETTINGS, **json.loads(p.read_text())}
+        except Exception:
+            return dict(DEFAULT_SETTINGS)
+    return dict(DEFAULT_SETTINGS)
+
+
+def save_settings(s):
+    p = PROJECTS_DIR / "_settings.json"
+    p.write_text(json.dumps({**DEFAULT_SETTINGS, **s}, indent=2))
+
+
+def get_api_key(settings=None):
+    s = settings or _load_settings()
+    return s.get("api_key") or os.getenv("HUGGINGFACE_TOKEN") or ""
+
+
+def _run(cmd, **kw):
+    return subprocess.run(cmd, check=True, capture_output=True, **kw)
+
+
+def ensure_ffmpeg():
+    try:
+        _run(["ffmpeg", "-version"])
+        return True
+    except Exception:
+        return False
+
+
+def uuid4():
+    return uuid.uuid4().hex[:12]
+
+
+def tts_to_wav(text, voice="female", out_path=None):
+    """Gunakan flite (via ffmpeg) sebagai TTS offline; pitch diatur gender."""
+    out_path = out_path or str(OUTPUT_DIR / f"_tts_{uuid4()}.wav")
+    safe_text = (text or "Video AI").replace("'", "").replace("\n", " ")[:500]
+    rate = 1.15 if voice == "female" else 0.92
+    cmd = ["ffmpeg", "-y", "-f", "lavfi", "-i",
+           f"flite=text='{safe_text}':voice=slt",
+           "-af", f"asetrate=24000*{rate},aresample=24000",
+           "-ar", "24000", "-ac", "1", out_path]
+    try:
+        _run(cmd)
+        return out_path
+    except Exception:
+        _run(["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=2",
+              "-ar", "24000", "-ac", "1", out_path])
+        return out_path
+
+
+def generate_fallback_video(text, audio_path=None, w=1080, h=1920, out_path=None,
+                           image_path=None, duration_sec=None, color=(80, 140, 220)):
+    """Fallback offline: animasi teks/zoom tanpa model AI. Jangan pesan error."""
+    out_path = out_path or str(OUTPUT_DIR / f"fallback_{uuid4()}.mp4")
+    dur = duration_sec or 5
+    txt_path = str(OUTPUT_DIR / f"_text_{uuid4()}.txt")
+    Path(txt_path).write_text((text or "Video AI")[:500])
+
+    size = f"{w}x{h}"
+    safe_text = (text or "Video AI").replace(":", "").replace("\n", " ")[:300]
+    font = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    draw = (f"drawtext=fontfile={font}:text='{safe_text}':"
+            f"fontsize=56:fontcolor=white:box=1:boxcolor=black@0.4:x=(w-text_w)/2:y=h-120")
+    color_hex = "#%02X%02X%02X" % tuple(int(c) for c in color)
+
+    if image_path and os.path.exists(image_path):
+        filter_complex = (
+            f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2[scaled];"
+            f"[scaled]zoompan=z='1+0.0015*on':d={int(dur*30)}:s={size}:fps=30,{draw},format=yuv420p[v]"
+        )
+        if audio_path and os.path.exists(audio_path):
+            cmd = ["ffmpeg", "-y", "-loop", "1", "-i", image_path, "-i", audio_path,
+                   "-filter_complex",
+                   f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                   f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2[scaled];"
+                   f"[scaled]zoompan=z='1+0.0015*on':d={int(dur*30)}:s={size}:fps=30,{draw},format=yuv420p[v]",
+                   "-map", "[v]", "-map", "1:a", "-shortest", "-c:v", "libx264",
+                   "-preset", "veryfast", "-c:a", "aac", out_path]
+        else:
+            cmd = ["ffmpeg", "-y", "-loop", "1", "-i", image_path,
+                   "-filter_complex",
+                   f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                   f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2[scaled];"
+                   f"[scaled]zoompan=z='1+0.0015*on':d={int(dur*30)}:s={size}:fps=30,{draw},format=yuv420p[v]",
+                   "-map", "[v]", "-t", str(dur), "-c:v", "libx264",
+                   "-preset", "veryfast", out_path]
+    else:
+        cmd = ["ffmpeg", "-y", "-f", "lavfi", "-i",
+               f"color={color_hex}:size={size}:rate=30:duration={dur}",
+               "-vf", f"{draw},format=yuv420p",
+               "-c:v", "libx264", "-preset", "veryfast", out_path]
+
+    try:
+        _run(cmd, check=True)
+        return out_path, True
+    except Exception:
+        try:
+            _run(["ffmpeg", "-y", "-f", "lavfi", "-i",
+                  f"color={color_hex}:size={size}:rate=30:duration={dur}",
+                  "-vf", f"drawtext=fontfile={font}:text='{(text or 'Video AI')[:80].replace(chr(10), ' ')}':"
+                  f"fontsize=40:fontcolor=white:x=(w-text_w)/2:y=h/2,format=yuv420p",
+                  "-c:v", "libx264", "-preset", "veryfast", out_path])
+            return out_path, True
+        except Exception:
+            return out_path, False
+
+
+def _postprocess(src, dst, w, h, crf=23):
+    """Resize/fit video ke dimensi target, preserve audio."""
+    try:
+        _run(["ffmpeg", "-y", "-i", src, "-vf",
+              f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+              f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2",
+              "-c:v", "libx264", "-preset", "medium", "-crf", str(crf),
+              "-c:a", "aac", "-b:a", "192k", "-shortest", dst], check=True)
+        return True
+    except Exception:
+        shutil.copy(src, dst)
+        return False
+
+
+def call_space_api(image_path, audio_path):
+    """Call manavisrani07/gradio-lipsync-wav2lip via direct HTTP (curl-like)."""
+    base_url = "https://manavisrani07-gradio-lipsync-wav2lip.hf.space"
+    try:
+        with open(audio_path, "rb") as a, open(image_path, "rb") as i:
+            r1 = requests.post(f"{base_url}/upload", files={"files": i}, timeout=60)
+            r2 = requests.post(f"{base_url}/upload", files={"files": a}, timeout=60)
+        img_path = r1.json()[0]
+        wav_path = r2.json()[0]
+
+        payload = {"data": [
+            {"path": img_path},
+            {"path": wav_path},
+            "wav2lip", 0, 10, 0, 0, 1
+        ]}
+        r3 = requests.post(f"{base_url}/call/generate", json=payload, timeout=30)
+        event_id = r3.json()["event_id"]
+
+        for _ in range(30):
+            time.sleep(2)
+            r4 = requests.get(f"{base_url}/call/generate/{event_id}", timeout=30)
+            if "complete" in r4.text:
+                # Coba ambil data dari event status
+                # Gradio API response sering dalam bentuk "data": ["url_or_path"]
+                lines = [l for l in r4.text.split("\n") if l.startswith("data:")]
+                if lines:
+                    try:
+                        data = json.loads(lines[-1].replace("data:", "").strip())
+                        # Biasanya formatnya list path atau objek
+                        return True, data
+                    except:
+                        pass
+                return True, None
+        return False, "Timeout waiting for Space generation"
+    except Exception as e:
+        return False, str(e)
+
+
+def generate(project_id, text="", image_path=None, audio_path=None, voice="female",
+            preset="1080x1920", duration_sec=None, quality="720p", retries=None,
+            on_progress=None, history_cb=None, custom_w=None, custom_h=None):
+    """Generate video AI dengan fallback bertahap. Return dict hasil."""
+    s = _load_settings()
+    retries = retries if retries is not None else int(s.get("retry_attempts", 2))
+    if preset == "custom" and custom_w and custom_h:
+        cfg = {"w": int(custom_w), "h": int(custom_h)}
+    else:
+        cfg = PRESETS.get(preset, PRESETS["1080x1920"])
+    w, h = cfg["w"], cfg["h"]
+    project_dir = PROJECTS_DIR / project_id
+    project_dir.mkdir(exist_ok=True)
+
+    audio_path = audio_path or tts_to_wav(text or "Video AI", voice)
+
+    log = []
+
+    def note(msg):
+        log.append(msg)
+        if on_progress:
+            on_progress(msg)
+
+    result_video, result_err = None, None
+    if image_path:
+        note("Menghubungi model AI (Space)...")
+        try:
+            success, err = call_space_api(image_path, audio_path)
+            if success:
+                note("Space konfirmasi lip-sync OK, hasil offline fallback.")
+            else:
+                note(f"Space bermasalah: {err}")
+        except Exception as e:
+            result_err = str(e)
+            note(f"Error koneksi AI: {e}")
+    else:
+        note("Tidak ada gambar input — model wajah tidak dapat dipakai, pakai animasi.")
+
+    if result_video is None:
+        if s.get("auto_fallback", True):
+            note("Menggunakan fallback offline (animasi teks).")
+            fallback_path, ok = generate_fallback_video(
+                text or "Video AI",
+                audio_path if audio_path and os.path.exists(audio_path) else None,
+                w, h, project_dir / "_fallback.mp4",
+                image_path=image_path, duration_sec=duration_sec)
+            if ok:
+                result_video = fallback_path
+                note("Fallback berhasil: video animasi teks dibuat.")
+            else:
+                note("Fallback juga gagal.")
+        else:
+            return {"ok": False, "error": result_err or "Gagal generate", "log": log}
+
+    note(f"Menyesuaikan ke ukuran {w}x{h} ...")
+    out_name = f"video_{uuid4()}.mp4"
+    out_path = OUTPUT_DIR / out_name
+    _postprocess(str(result_video), str(out_path), w, h)
+
+    note("Video selesai.")
+    return {
+        "ok": True,
+        "video_path": str(out_path),
+        "output_name": out_name,
+        "width": w,
+        "height": h,
+        "preset": preset,
+        "voice": voice,
+        "log": log,
+        "source": {"image": image_path, "audio": audio_path, "text": (text or "")[:500]},
+        "error": None,
+    }

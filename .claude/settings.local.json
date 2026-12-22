@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 *)",
+      "Bash(kill 135313)",
+      "Bash(nohup ./venv/bin/python video_ai_app.py)",
+      "Bash(disown)",
+      "Bash(curl -s -o /dev/null -w \"server: %{http_code}\\\\n\" http://127.0.0.1:8085/)",
+      "Bash(curl -s -X POST http://127.0.0.1:8085/api/projects -H 'Content-Type: application/json' -d '{\"name\":\"Test Proyek 2\"}')",
+      "Bash(curl -s http://127.0.0.1:8085/api/projects)",
+      "Bash(curl -s -X POST http://127.0.0.1:8085/api/scheduler -H 'Content-Type: application/json' -d '{\"project_id\":\"__TRACKED_VAR__\",\"schedule\":{\"cron\":\"0 9 * * *\"},\"settings\":{\"text\":\"Jadwal otomatis tes\",\"preset\":\"1080x1080\",\"duration_sec\":4}}')",
+      "Bash(curl -s http://127.0.0.1:8085/api/scheduler)",
+      "Bash(curl -s -X POST http://127.0.0.1:8085/api/chat -H 'Content-Type: application/json' -d '{\"message\":\"buat video tiktok tentang produk\"}')",
+      "Bash(curl -s -X POST http://127.0.0.1:8085/api/chat -H 'Content-Type: application/json' -d '{\"message\":\"video youtube tutorial\"}')",
+      "Bash(curl -s -X POST http://127.0.0.1:8085/api/settings -H 'Content-Type: application/json' -d '{\"api_key\":\"hf_test\",\"auto_fallback\":false,\"retry_attempts\":3}')"
+    ]
+  }
+}

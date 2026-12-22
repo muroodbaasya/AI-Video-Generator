@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Video AI Virtual — Buat Video &amp; Voice Lebih Cepat</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div id="toasts" class="toasts"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">AI</div>
+    <div>
+      <div class="brand-title">Video AI Virtual</div>
+      <div class="brand-sub">Teks → Video · Suara · Gambar · Jadwal</div>
+    </div>
+  </div>
+  <div class="top-actions">
+    <span class="pill">Gratis</span>
+    <button id="createProjectBtn" class="btn btn-primary btn-sm">+ Proyek Baru</button>
+  </div>
+</header>
+
+<nav class="nav">
+  <button class="nav-link active" data-tab="generate">Buat Video</button>
+  <button class="nav-link" data-tab="chat">Chat AI Video</button>
+  <button class="nav-link" data-tab="presets">Preset Ukuran</button>
+  <button class="nav-link" data-tab="projects">Proyek</button>
+  <button class="nav-link" data-tab="history">Riwayat</button>
+  <button class="nav-link" data-tab="settings">Settings</button>
+  <button class="nav-link" data-tab="scheduler">Jadwal Otomatis</button>
+</nav>
+
+<main class="container">
+  <h1 id="pageTitle" class="page-title">Buat Video</h1>
+
+  <!-- GENERATE -->
+  <section id="tab-generate" class="tab-panel">
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>Studio Pembuatan</h2>
+          <span id="projectName" class="muted"></span>
+        </div>
+
+        <label class="field">
+          <span>Teks video</span>
+          <textarea id="textInput" rows="4" placeholder="Tulis ide video Anda di sini..."></textarea>
+        </label>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>Ukuran / Format</span>
+            <select id="preset"></select>
+          </label>
+          <div id="customSize" class="field hidden">
+            <span>Ukuran Custom (px)</span>
+            <div class="row">
+              <input id="customW" type="number" value="1080" min="16" placeholder="Lebar">
+              <input id="customH" type="number" value="1920" min="16" placeholder="Tinggi">
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>Suara (voice)</span>
+            <select id="voice"></select>
+          </label>
+          <label class="field">
+            <span>Durasi (detik)</span>
+            <input id="duration" type="number" min="5" max="120" value="15" placeholder="Maks 120">
+          </label>
+        </div>
+
+        <div class="field">
+          <span>Media (opsional)</span>
+          <div class="grid-2">
+            <label class="field">
+              <span>Gambar wajah (opsional)</span>
+              <input id="imageInput" type="file" accept="image/*">
+            </label>
+            <label class="field">
+              <span>Audio (opsional)</span>
+              <input id="audioInput" type="file" accept="audio/*">
+            </label>
+          </div>
+          <div id="imagePreview" class="preview hidden"><img alt="preview"></div>
+          <div id="audioPreview" class="preview hidden"><audio controls></audio></div>
+        </div>
+
+        <div class="row">
+          <button id="generateBtn" class="btn btn-primary btn-lg">✨ Buat Video</button>
+          <button id="resetFormBtn" class="btn btn-outline">Reset</button>
+        </div>
+        <div id="generateLoader" class="loader hidden"><span class="spinner"></span> Sedang membuat video...</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Hasil</h2></div>
+        <div id="resultCard" class="hidden">
+          <video id="resultVideo" controls playsinline></video>
+          <div class="row">
+            <a id="downloadBtn" class="btn btn-primary">⬇ Unduh Video</a>
+            <button id="regenerateBtn" class="btn btn-outline">🔄 Buat Lagi</button>
+          </div>
+        </div>
+        <div id="errorBox" class="error-box hidden"></div>
+        <div class="hint">
+          <b>Tips:</b> tanpa gambar video akan dibuat animasi teks (offline). Dengan gambar wajah, audio
+          akan disinkronkan ke wajah (wav2lip) kalau API tersedia.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CHAT -->
+  <section id="tab-chat" class="tab-panel hidden">
+    <div class="card chat-card">
+      <div id="chatMessages" class="chat"></div>
+      <div class="row">
+        <input id="chatInput" type="text" placeholder="misal: buat video tiktok tentang produk hari ini">
+        <button id="chatSendBtn" class="btn btn-primary">Kirim</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- PRESETS -->
+  <section id="tab-presets" class="tab-panel hidden">
+    <div class="card">
+      <h2>Preset Ukuran Media Sosial</h2>
+      <div class="preset-grid" id="presetGrid"></div>
+    </div>
+  </section>
+
+  <!-- PROJECTS -->
+  <section id="tab-projects" class="tab-panel hidden">
+    <div class="card">
+      <div class="card-head"><h2>Proyek Anda</h2><button id="createProjectBtn2" class="btn btn-primary">+ Buat Proyek</button></div>
+      <div id="projectsList"></div>
+    </div>
+  </section>
+
+  <!-- HISTORY -->
+  <section id="tab-history" class="tab-panel hidden">
+    <div class="card">
+      <h2>Riwayat Pembuatan</h2>
+      <div id="historyList"></div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="tab-settings" class="tab-panel hidden">
+    <div class="card">
+      <h2>Pengaturan</h2>
+      <div class="field">
+        <span>API Key Wav2Lip</span>
+        <div class="row">
+          <input id="apiKeyWav2Lip" type="password" placeholder="Key Wav2Lip...">
+          <button class="btn btn-outline btn-sm" onclick="testKey('wav2lip')">Test</button>
+        </div>
+      </div>
+      <div class="field">
+        <span>API Key OpenAI</span>
+        <div class="row">
+          <input id="apiKeyOpenAI" type="password" placeholder="sk-...">
+          <button class="btn btn-outline btn-sm" onclick="testKey('openai')">Test</button>
+        </div>
+      </div>
+      <div class="field">
+        <span>API Key ElevenLabs</span>
+        <div class="row">
+          <input id="apiKeyElevenLabs" type="password" placeholder="Key ElevenLabs...">
+          <button class="btn btn-outline btn-sm" onclick="testKey('elevenlabs')">Test</button>
+        </div>
+      </div>
+      <div class="field">
+        <span>API Key Custom</span>
+        <div class="row">
+          <input id="apiKeyCustom" type="password" placeholder="Key Lainnya...">
+          <button class="btn btn-outline btn-sm" onclick="testKey('custom')">Test</button>
+        </div>
+      </div>
+      <label class="field"><span>API Endpoint</span><input id="apiEndpoint" type="text"></label>
+      <label class="check"><input id="autoFallback" type="checkbox"> Aktifkan fallback otomatis</label>
+      <label class="field"><span>Jumlah percobaan ulang</span><input id="retryAttempts" type="number" min="0" max="10"></label>
+      <button id="saveSettingsBtn" class="btn btn-primary">Simpan</button>
+    </div>
+  </section>
+
+  <!-- SCHEDULER -->
+  <section id="tab-scheduler" class="tab-panel hidden">
+    <div class="card">
+      <h2>Jadwal Otomatis</h2>
+      <div class="grid-2">
+        <label class="field"><span>Proyek</span><select id="schedProject"></select></label>
+        <label class="field"><span>Cron (mis. 0 9 * * *)</span><input id="schedCron" placeholder="0 9 * * *"></label>
+      </div>
+      <button id="addScheduleBtn" class="btn btn-primary">+ Tambah Jadwal</button>
+    </div>
+    <div id="schedulerList" class="sched-list"></div>
+  </section>
+</main>
+
+<footer>Video AI Virtual — dibuat gratis, tanpa biaya token. Copy Right by: Muhammad Syafii Tampubolon Sitakko Hoda Siboro 19.</footer>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

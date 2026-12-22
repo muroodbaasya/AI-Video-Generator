@@ -1,0 +1,514 @@
+import os
+import json
+import uuid
+import base64
+import shutil
+import threading
+from datetime import datetime, timedelta
+from pathlib import Path
+import requests
+from flask import Flask, request, jsonify, send_file, session, redirect, url_for, render_template
+from werkzeug.utils import secure_filename
+from dotenv import load_dotenv
+
+from api import core as video_core
+
+load_dotenv()
+
+BASE = Path(__file__).parent.parent
+UPLOAD_DIR = BASE / "uploads"
+OUTPUT_DIR = BASE / "outputs"
+ASSETS_DIR = BASE / "assets"
+PROJECTS_DIR = BASE / "projects"
+SCHEDULER_FILE = PROJECTS_DIR / "_scheduler.json"
+
+for d in (UPLOAD_DIR, OUTPUT_DIR, ASSETS_DIR, PROJECTS_DIR):
+    d.mkdir(exist_ok=True)
+
+app = Flask(__name__, static_folder=str(BASE / "static"), template_folder=str(BASE / "templates"))
+app.secret_key = os.getenv("FLASK_SECRET", "video-ai-virtual-2026-super-secret")
+
+SCHEDULER_THREAD = None
+_scheduler_lock = threading.Lock()
+
+REQUIREMENTS_NOTE = "input_media_optional"
+
+
+# ---------- Util ----------
+def now_iso():
+    return datetime.now().isoformat()
+
+
+def load_json(path, default):
+    try:
+        if Path(path).exists():
+            return json.loads(Path(path).read_text())
+    except Exception:
+        pass
+    return default
+
+
+def save_json(path, data):
+    try:
+        Path(path).write_text(json.dumps(data, indent=2, default=str))
+    except Exception:
+        pass
+
+
+def safe_uid():
+    return uuid.uuid4().hex[:12]
+
+
+def get_projects():
+    p = PROJECTS_DIR / "projects.json"
+    data = load_json(p, [])
+    return data
+
+
+def save_projects(projects):
+    save_json(PROJECTS_DIR / "projects.json", projects)
+
+
+def get_project(pid):
+    projects = get_projects()
+    for p in projects:
+        if p.get("id") == pid:
+            return p
+    return None
+
+
+def save_project(p):
+    projects = get_projects()
+    for i, x in enumerate(projects):
+        if x.get("id") == p.get("id"):
+            projects[i] = p
+            save_projects(projects)
+            return p
+    projects.append(p)
+    save_projects(projects)
+    return p
+
+
+def get_scheduler():
+    return load_json(SCHEDULER_FILE, [])
+
+
+def save_scheduler(items):
+    save_json(SCHEDULER_FILE, items)
+
+
+def settings():
+    return video_core._load_settings()
+
+
+def set_settings(s):
+    video_core.save_settings(s)
+
+
+def _finish_project_generation(project_id, result):
+    proj = get_project(project_id) or {"id": project_id, "created": now_iso()}
+    proj["status"] = "done" if result.get("ok") else "error"
+    proj["output"] = result.get("output_name")
+    proj["log"] = result.get("log", [])
+    proj["error"] = result.get("error")
+    proj["last_run"] = now_iso()
+    save_project(proj)
+    _update_scheduler_run(pid=project_id, ok=result.get("ok"))
+
+
+def _update_scheduler_run(pid, ok):
+    jobs = get_scheduler()
+    for j in jobs:
+        if j.get("project_id") == pid:
+            j["last_status"] = "done" if ok else "failed"
+            j["last_run"] = now_iso()
+            save_scheduler(jobs)
+
+
+# ---------- Scheduler ----------
+def run_job(job):
+    pid = job.get("project_id")
+    proj = get_project(pid)
+    if not proj:
+        return
+    settings_dict = job.get("settings") or {}
+    text = settings_dict.get("text") or ""
+    voice = settings_dict.get("voice", "female")
+    preset = settings_dict.get("preset", "1080x1920")
+    duration = settings_dict.get("duration_sec") or None
+    try:
+        res = video_core.generate(pid, text=text, image_path=settings_dict.get("image_path"),
+                                audio_path=settings_dict.get("audio_path"), voice=voice,
+                                preset=preset, duration_sec=duration)
+        _finish_project_generation(pid, res)
+    except Exception as e:
+        _finish_project_generation(pid, {"ok": False, "error": str(e), "log": [str(e)]})
+
+
+def scheduler_loop():
+    while True:
+        try:
+            jobs = get_scheduler()
+            now = datetime.now()
+            for job in jobs:
+                if job.get("enabled", True) is False:
+                    continue
+                schedule = job.get("schedule", {})  # {"cron": "0 9 * * *", "at": "2026-12-22T09:00:00"}
+                last = job.get("last_run")
+                if job.get("type") == "once":
+                    if last is None:
+                        run_job(job)
+                        job["last_run"] = now_iso()
+                        job["enabled"] = False
+                        save_scheduler(get_scheduler())
+                else:
+                    cron = schedule.get("cron")
+                    if cron:
+                        # Sederhana: cron minute/hour/day/month/dow
+                        parts = cron.split()
+                        if len(parts) == 5:
+                            minute, hour, dom, month, dow = parts
+                            if (minute == "*" or now.minute == int(minute)) and \
+                               (hour == "*" or now.hour == int(hour)) and \
+                               (dom == "*" or now.day == int(dom)) and \
+                               (month == "*" or now.month == int(month)) and \
+                               (dow == "*" or now.weekday() == int(dow)):
+                                if last is None or now.strftime("%Y-%m-%d %H") > str(last)[:13]:
+                                    run_job(job)
+                                    job["last_run"] = now_iso()
+                                    save_scheduler(get_scheduler())
+                    at = schedule.get("at")
+                    if at:
+                        if last is None or at > str(last or ""):
+                            run_job(job)
+                            job["last_run"] = now_iso()
+                            job["enabled"] = False
+                            save_scheduler(get_scheduler())
+        except Exception as e:
+            print("scheduler error:", e)
+        import time
+        time.sleep(30)
+
+
+def start_scheduler():
+    global SCHEDULER_THREAD
+    if SCHEDULER_THREAD is None or not SCHEDULER_THREAD.is_alive():
+        SCHEDULER_THREAD = threading.Thread(target=scheduler_loop, daemon=True)
+        SCHEDULER_THREAD.start()
+
+
+# ---------- Routes ----------
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/api/settings", methods=["GET"])
+def api_settings_get():
+    return jsonify(settings())
+
+
+@app.route("/api/settings/test", methods=["POST"])
+def api_settings_test():
+    data = request.get_json(force=True, silent=True) or {}
+    provider = data.get("provider")
+    key = data.get("key", "").strip()
+
+    if not key:
+        return jsonify({"ok": False, "error": "API Key kosong"}), 400
+
+    try:
+        if provider == "openai":
+            # Test OpenAI API
+            r = requests.get("https://api.openai.com/v1/models", headers={"Authorization": f"Bearer {key}"}, timeout=10)
+            if r.status_code == 200:
+                return jsonify({"ok": True, "message": "API Key OpenAI valid!"})
+            else:
+                return jsonify({"ok": False, "error": f"Gagal (Status {r.status_code}): {r.text[:150]}"}), 400
+
+        elif provider == "elevenlabs":
+            # Test ElevenLabs API
+            r = requests.get("https://api.elevenlabs.io/v1/user", headers={"xi-api-key": key}, timeout=10)
+            if r.status_code == 200:
+                return jsonify({"ok": True, "message": "API Key ElevenLabs valid!"})
+            else:
+                return jsonify({"ok": False, "error": f"Gagal (Status {r.status_code}): {r.text[:150]}"}), 400
+
+        elif provider == "wav2lip":
+            # Test HuggingFace / Space endpoint
+            s = settings()
+            endpoint = s.get("api_endpoint", "https://manavisrani07-gradio-lipsync-wav2lip.hf.space")
+            r = requests.get(endpoint, timeout=10)
+            if r.status_code < 500:
+                return jsonify({"ok": True, "message": "Endpoint Space dapat diakses!"})
+            else:
+                return jsonify({"ok": False, "error": f"Space merespons status {r.status_code}"}), 400
+        else:
+            return jsonify({"ok": True, "message": "Format key disimpan (Custom)"})
+
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+
+@app.route("/api/presets")
+def api_presets():
+    return jsonify(video_core.PRESETS)
+
+
+@app.route("/api/voices")
+def api_voices():
+    return jsonify(video_core.VOICES)
+
+
+# ---------- Projects ----------
+@app.route("/api/projects", methods=["GET"])
+def api_projects_list():
+    return jsonify(get_projects())
+
+
+@app.route("/api/projects", methods=["POST"])
+def api_projects_create():
+    data = request.get_json(force=True, silent=True) or {}
+    name = data.get("name") or "Proyek Tanpa Nama"
+    proj = {
+        "id": safe_uid(),
+        "name": name,
+        "status": "idle",
+        "created": now_iso(),
+        "last_run": None,
+        "log": [],
+        "output": None,
+        "error": None,
+    }
+    save_project(proj)
+    return jsonify({"ok": True, "project": proj})
+
+
+@app.route("/api/projects/<pid>", methods=["GET"])
+def api_projects_get(pid):
+    p = get_project(pid)
+    if not p:
+        return jsonify({"ok": False, "error": "Proyek tidak ditemukan"}), 404
+    # Pastikan file output ada
+    if p.get("output"):
+        op = OUTPUT_DIR / p["output"]
+        if not op.exists():
+            p["output"] = None
+            save_project(p)
+    return jsonify({"ok": True, "project": p})
+
+
+@app.route("/api/projects/<pid>/generate", methods=["POST"])
+def api_generate(pid):
+    proj = get_project(pid)
+    if not proj:
+        return jsonify({"ok": False, "error": "Proyek tidak ditemukan"}), 404
+
+    data = request.get_json(force=True, silent=True) or {}
+
+    # Load saved inputs from multipart upload if any
+    input_file = PROJECTS_DIR / f"_{pid}_inputs.json"
+    saved_inputs = load_json(input_file, {})
+
+    text = data.get("text") or saved_inputs.get("text") or ""
+    voice = data.get("voice") or saved_inputs.get("voice") or "female"
+    preset = data.get("preset") or saved_inputs.get("preset") or "1080x1920"
+    duration = data.get("duration_sec") or saved_inputs.get("duration_sec") or None
+    quality = data.get("quality", "720p")
+    custom_w = data.get("custom_w")
+    custom_h = data.get("custom_h")
+
+    image_path = saved_inputs.get("image_path")
+    if data.get("image_base64"):
+        try:
+            raw = base64.b64decode(data.get("image_base64"))
+            name = f"img_{safe_uid()}.png"
+            p = UPLOAD_DIR / name
+            p.write_bytes(raw)
+            image_path = str(p.resolve())
+        except Exception as e:
+            return jsonify({"ok": False, "error": f"Gambar invalid: {e}"}), 400
+
+    audio_path = saved_inputs.get("audio_path")
+    if data.get("audio_base64"):
+        try:
+            raw = base64.b64decode(data.get("audio_base64"))
+            name = f"aud_{safe_uid()}.wav"
+            p = UPLOAD_DIR / name
+            p.write_bytes(raw)
+            audio_path = str(p.resolve())
+        except Exception as e:
+            return jsonify({"ok": False, "error": f"Audio invalid: {e}"}), 400
+
+    # Sesuaikan file yang diupload ke nama yang diharapkan oleh core (absolut)
+    def _abs(p):
+        return str(Path(p).resolve()) if p else None
+
+    try:
+        result = video_core.generate(
+            pid,
+            text=text,
+            image_path=_abs(image_path),
+            audio_path=_abs(audio_path),
+            voice=voice,
+            preset=preset,
+            duration_sec=duration,
+            quality=quality,
+            custom_w=custom_w,
+            custom_h=custom_h,
+            on_progress=lambda m: print(f"[{pid}] {m}"),
+        )
+    except Exception as e:
+        result = {"ok": False, "error": str(e), "log": [str(e)]}
+
+    _finish_project_generation(pid, result)
+    # Hapus input file setelah berhasil/gagal agar tidak nyangkut di run berikutnya
+    if input_file.exists():
+        try: input_file.unlink()
+        except: pass
+    if not result.get("ok"):
+        return jsonify(result), 500
+    return jsonify({"ok": True, "output_name": result["output_name"],
+                    "video_url": url_for("serve_video", filename=result["output_name"])})
+
+
+@app.route("/api/projects/<pid>/regenerate", methods=["POST"])
+def api_regenerate(pid):
+    return api_generate(pid)
+
+
+@app.route("/api/projects/<pid>/inputs", methods=["POST"])
+def api_upload_inputs(pid):
+    """Terima image/audio/brief text via multipart untuk dipakai generate."""
+    if not get_project(pid):
+        return jsonify({"ok": False, "error": "Proyek tidak ditemukan"}), 404
+    files_data = {}
+    image_file = request.files.get("image")
+    audio_file = request.files.get("audio")
+    if image_file and image_file.filename:
+        p = UPLOAD_DIR / f"img_{safe_uid()}.png"
+        image_file.save(p)
+        files_data["image_path"] = str(p.resolve())
+    if audio_file and audio_file.filename:
+        p = UPLOAD_DIR / f"aud_{safe_uid()}.wav"
+        audio_file.save(p)
+        files_data["audio_path"] = str(p.resolve())
+    files_data["text"] = request.form.get("text", "")
+    save_json(PROJECTS_DIR / f"_{pid}_inputs.json", files_data)
+    return jsonify({"ok": True, "saved": list(files_data.keys())})
+
+
+@app.route("/api/projects/<pid>/history")
+def api_history(pid):
+    p = get_project(pid)
+    if not p:
+        return jsonify({"ok": False, "error": "Proyek tidak ditemukan"}), 404
+    return jsonify({"ok": True, "history": p.get("log", [])})
+
+
+# ---------- Video ----------
+@app.route("/video/<path:filename>")
+def serve_video(filename):
+    return send_file(OUTPUT_DIR / filename, mimetype="video/mp4")
+
+
+@app.route("/api/download/<pid>")
+def api_download(pid):
+    p = get_project(pid)
+    if not p or not p.get("output"):
+        return jsonify({"ok": False, "error": "Output tidak tersedia"}), 404
+    return send_file(OUTPUT_DIR / p["output"], as_attachment=True)
+
+
+# ---------- Scheduler API ----------
+@app.route("/api/scheduler", methods=["GET"])
+def api_scheduler_get():
+    return jsonify(get_scheduler())
+
+
+@app.route("/api/scheduler", methods=["POST"])
+def api_scheduler_post():
+    data = request.get_json(force=True, silent=True) or {}
+    jobs = get_scheduler()
+    job = {
+        "id": safe_uid(),
+        "type": data.get("type", "cron"),
+        "schedule": data.get("schedule", {"cron": "0 9 * * *"}),
+        "project_id": data.get("project_id"),
+        "settings": data.get("settings", {}),
+        "enabled": data.get("enabled", True),
+        "last_run": None,
+        "last_status": None,
+        "created": now_iso(),
+    }
+    jobs.append(job)
+    save_scheduler(jobs)
+    start_scheduler()
+    return jsonify({"ok": True, "job": job})
+
+
+@app.route("/api/scheduler/<jid>/delete", methods=["DELETE"])
+def api_scheduler_delete(jid):
+    jobs = [j for j in get_scheduler() if j.get("id") != jid]
+    save_scheduler(jobs)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/scheduler/<jid>/run", methods=["POST"])
+def api_scheduler_run(jid):
+    jobs = get_scheduler()
+    for j in jobs:
+        if j.get("id") == jid:
+            run_job(j)
+            return jsonify({"ok": True, "status": j.get("last_status")})
+    return jsonify({"ok": False, "error": "Job tidak ditemukan"}), 404
+
+
+@app.route("/api/scheduler/<jid>/toggle", methods=["POST"])
+def api_scheduler_toggle(jid):
+    jobs = get_scheduler()
+    for j in jobs:
+        if j.get("id") == jid:
+            j["enabled"] = not j.get("enabled", True)
+            save_scheduler(jobs)
+            return jsonify({"ok": True, "enabled": j["enabled"]})
+    return jsonify({"ok": False, "error": "Job tidak ditemukan"}), 404
+
+
+# ---------- Chat ----------
+@app.route("/api/chat", methods=["POST"])
+def api_chat():
+    """Chat sederhana: ubah pesan user jadi teks project / hint."""
+    data = request.get_json(force=True, silent=True) or {}
+    message = (data.get("message") or "").strip()
+    if not message:
+        return jsonify({"ok": False, "error": "Pesan kosong"})
+    # Deteksi perintah sederhana
+    lowered = message.lower()
+    if "tik tok" in lowered or "tiktok" in lowered:
+        preset = "1080x1920"
+    elif "instagram" in lowered or "ig" == lowered:
+        preset = "1080x1080"
+    elif "youtube" in lowered:
+        preset = "1920x1080"
+    elif "threads" in lowered or "facebook" in lowered:
+        preset = "1080x1350"
+    else:
+        preset = "1080x1920"
+    presets_list = list(video_core.PRESETS.keys())
+    return jsonify({
+        "ok": True,
+        "reply": (
+            f"Siap! Saya sarankan preset **{preset}**. "
+            f"Ukuran lain yang tersedia: {', '.join(presets_list)}. "
+            "Kirim teks video (dan opsional gambar/audio) di tab Buat Video, atau beri tahu saya "
+            "voice & durasi."
+        ),
+        "preset": preset,
+        "suggestion": {"text": message[:200]}
+    })
+
+
+if __name__ == "__main__":
+    start_scheduler()
+    app.run(host="0.0.0.0", port=8085, debug=True)
