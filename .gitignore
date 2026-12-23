@@ -10,3 +10,7 @@ projects/
 flask.log
 functions/
 dist/
+.env.save
+.env.bak
+*.bak
+.wrangler/
