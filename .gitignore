@@ -1,1 +1,10 @@
 .env
+.env.pa
+.dev.vars
+venv/
+__pycache__/
+*.pyc
+outputs/
+uploads/
+projects/
+flask.log
