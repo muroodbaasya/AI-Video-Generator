@@ -13,7 +13,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
 const PRESET_LIST = [
-  { key: "1080x1920", label: "TikTok / Reels / Shorts", w: 1080, h: 1920, icon: "📱" },
+  { key: "1080x1920", label: "HP / TikTok / Reels / Shorts", w: 1080, h: 1920, icon: "📱" },
   { key: "1080x1080", label: "Instagram / Feed", w: 1080, h: 1080, icon: "📸" },
   { key: "1080x1350", label: "Facebook / Threads", w: 1080, h: 1350, icon: "💬" },
   { key: "1920x1080", label: "YouTube / Landscape", w: 1920, h: 1080, icon: "🎬" },
@@ -640,6 +640,14 @@ document.addEventListener("DOMContentLoaded", () => {
     toggleCustomSize();
     updatePresetActive();
     toast("Preset direset ke ukuran utama.", "info");
+  });
+
+  $$(".quick-sizes .chip").forEach(btn => {
+    btn.addEventListener("click", () => {
+      $("#customW").value = btn.dataset.customW;
+      $("#customH").value = btn.dataset.customH;
+      toast(`Ukuran ${btn.dataset.customW} × ${btn.dataset.customH} dipasang.`, "success");
+    });
   });
 
   // Tab generate: auto create project if none
