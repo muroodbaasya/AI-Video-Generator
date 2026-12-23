@@ -225,7 +225,7 @@
 
       <div class="hint" id="chatKeyStatus"></div>
       <div class="hint">
-        Kunci milik Anda. Server tidak menampilkan nilai key; simpan untuk dipakai chat berikutnya.
+        Kunci tersimpan hanya di browser/sesi ini, bukan bersama semua pengguna. Server tidak menampilkan nilai key; simpan untuk dipakai chat berikutnya.
       </div>
     </div>
 
@@ -272,7 +272,7 @@
 
       <div class="hint" id="renderKeyStatus"></div>
       <div class="hint">
-        Key ini diuji koneksinya; renderer aktif masih memakai Space/fallback sampai provider render tersambung.
+        Key ini diuji koneksinya. Hasil Space dipakai otomatis kalau filenya bisa diunduh; kalau tidak, app memakai fallback animasi dan mencatat alasannya di log.
       </div>
     </div>
 
@@ -290,7 +290,7 @@
 
       <button id="saveSettingsBtn" class="btn btn-primary btn-lg" type="button">Simpan Pengaturan</button>
       <div class="hint">
-        Simpan setelah selesai. Key yang dikosongkan tidak akan menghapus key tersimpan.
+        Simpan setelah selesai. Key tersimpan per browser/sesi; key yang dikosongkan tidak akan menghapus key tersimpan.
       </div>
     </div>
   </div>

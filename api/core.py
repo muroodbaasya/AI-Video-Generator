@@ -54,7 +54,32 @@ DEFAULT_SETTINGS = {
 }
 
 
-def _load_settings():
+SESSIONS_FILE = PROJECTS_DIR / "_sessions.json"
+
+
+def _load_sessions():
+    try:
+        if SESSIONS_FILE.exists():
+            data = json.loads(SESSIONS_FILE.read_text())
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _save_sessions(sessions):
+    tmp = SESSIONS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(sessions, indent=2))
+    tmp.replace(SESSIONS_FILE)
+
+
+def _load_settings(token=None):
+    """Setting per sesi (token) kalau ada, fallback ke setting bersama."""
+    if token:
+        s = _load_sessions().get(token)
+        if isinstance(s, dict):
+            return {**DEFAULT_SETTINGS, **s}
     p = PROJECTS_DIR / "_settings.json"
     if p.exists():
         try:
@@ -64,9 +89,15 @@ def _load_settings():
     return dict(DEFAULT_SETTINGS)
 
 
-def save_settings(s):
+def save_settings(s, token=None):
+    merged = {**DEFAULT_SETTINGS, **s}
+    if token:
+        sessions = _load_sessions()
+        sessions[token] = merged
+        _save_sessions(sessions)
+        return
     p = PROJECTS_DIR / "_settings.json"
-    p.write_text(json.dumps({**DEFAULT_SETTINGS, **s}, indent=2))
+    p.write_text(json.dumps(merged, indent=2))
 
 
 def get_api_key(settings=None):
@@ -180,9 +211,53 @@ def _postprocess(src, dst, w, h, crf=23):
         return False
 
 
-def call_space_api(image_path, audio_path):
-    """Call manavisrani07/gradio-lipsync-wav2lip via direct HTTP (curl-like)."""
+def _extract_video_url(data):
+    if not isinstance(data, list) or not data:
+        return None, None
+    first = data[0]
+    if isinstance(first, str):
+        return first, None
+    if isinstance(first, dict):
+        vid = first.get("video") or first.get("output") or {}
+        if isinstance(vid, str):
+            return vid, None
+        if isinstance(vid, dict):
+            return vid.get("url"), vid.get("path")
+    return None, None
+
+
+def _download_video(url, path, base_url, out_path, timeout=120):
+    candidates = [url] if url else []
+    if path:
+        candidates += [f"{base_url}/file={path}", f"{base_url}/gradio_api/file={path}",
+                       f"{base_url}/ca/file={path}"]
+    last = "tidak ada tautan hasil"
+    for u in candidates:
+        if not u:
+            continue
+        try:
+            r = requests.get(u, timeout=timeout, stream=True)
+            ctype = (r.headers.get("content-type") or "").lower()
+            if r.status_code == 200 and ("video" in ctype or len(r.content) > 1024):
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                with open(out_path, "wb") as f:
+                    for chunk in r.iter_content(1 << 20):
+                        if chunk:
+                            f.write(chunk)
+                if out_path.exists() and out_path.stat().st_size > 1024:
+                    return True, str(out_path)
+                last = "hasil kosong"
+            else:
+                last = f"HTTP {r.status_code}"
+        except Exception as e:
+            last = str(e)
+    return False, last
+
+
+def call_space_api(image_path, audio_path, out_path=None, timeout=240):
+    """Panggil Space wav2lip, unduh hasilnya, dan kembalikan path file video."""
     base_url = "https://manavisrani07-gradio-lipsync-wav2lip.hf.space"
+    out_path = out_path or str(OUTPUT_DIR / f"_space_{uuid4()}.mp4")
     try:
         with open(audio_path, "rb") as a, open(image_path, "rb") as i:
             r1 = requests.post(f"{base_url}/upload", files={"files": i}, timeout=60)
@@ -198,31 +273,38 @@ def call_space_api(image_path, audio_path):
         r3 = requests.post(f"{base_url}/call/generate", json=payload, timeout=30)
         event_id = r3.json()["event_id"]
 
-        for _ in range(30):
+        deadline = time.time() + timeout
+        last = "Space belum selesai"
+        while time.time() < deadline:
             time.sleep(2)
             r4 = requests.get(f"{base_url}/call/generate/{event_id}", timeout=30)
             if "complete" in r4.text:
-                # Coba ambil data dari event status
-                # Gradio API response sering dalam bentuk "data": ["url_or_path"]
-                lines = [l for l in r4.text.split("\n") if l.startswith("data:")]
-                if lines:
-                    try:
-                        data = json.loads(lines[-1].replace("data:", "").strip())
-                        # Biasanya formatnya list path atau objek
-                        return True, data
-                    except:
-                        pass
-                return True, None
-        return False, "Timeout waiting for Space generation"
+                lines = [l for l in r4.text.splitlines() if l.startswith("data:")]
+                if not lines:
+                    return False, "Space tidak mengembalikan data hasil"
+                try:
+                    data = json.loads(lines[-1].replace("data:", "").strip())
+                except Exception:
+                    return False, "Data hasil Space tidak bisa dibaca"
+                url, path = _extract_video_url(data)
+                ok, res = _download_video(url, path, base_url, Path(out_path))
+                if ok:
+                    return True, str(out_path)
+                last = res
+                return False, f"File hasil Space tidak bisa diunduh: {res}"
+            if "error" in r4.text.lower():
+                last = "Space melaporkan galat"
+        return False, last
     except Exception as e:
         return False, str(e)
 
 
 def generate(project_id, text="", image_path=None, audio_path=None, voice="female",
             preset="1080x1920", duration_sec=None, quality="720p", retries=None,
-            on_progress=None, history_cb=None, custom_w=None, custom_h=None):
+            on_progress=None, history_cb=None, custom_w=None, custom_h=None,
+            settings=None):
     """Generate video AI dengan fallback bertahap. Return dict hasil."""
-    s = _load_settings()
+    s = settings or _load_settings()
     retries = retries if retries is not None else int(s.get("retry_attempts", 2))
     if preset == "custom" and custom_w and custom_h:
         cfg = {"w": int(custom_w), "h": int(custom_h)}
@@ -244,21 +326,20 @@ def generate(project_id, text="", image_path=None, audio_path=None, voice="femal
     result_video, result_err = None, None
     if image_path:
         note("Menghubungi model AI (Space)...")
-        try:
-            success, err = call_space_api(image_path, audio_path)
-            if success:
-                note("Space konfirmasi lip-sync OK, hasil offline fallback.")
-            else:
-                note(f"Space bermasalah: {err}")
-        except Exception as e:
-            result_err = str(e)
-            note(f"Error koneksi AI: {e}")
+        ok, info = call_space_api(image_path, audio_path, project_dir / "_space_output.mp4")
+        if ok:
+            result_video = info
+            note("Lip-sync selesai di Space; hasil video dipakai.")
+        else:
+            result_err = info
+            note(f"Space belum mengembalikan file yang bisa dipakai: {info}")
     else:
         note("Tidak ada gambar input — model wajah tidak dapat dipakai, pakai animasi.")
 
     if result_video is None:
         if s.get("auto_fallback", True):
-            note("Menggunakan fallback offline (animasi teks).")
+            reason = result_err or "tidak ada gambar input"
+            note(f"Menggunakan fallback offline (animasi teks). Alasan: {reason}.")
             fallback_path, ok = generate_fallback_video(
                 text or "Video AI",
                 audio_path if audio_path and os.path.exists(audio_path) else None,

@@ -97,18 +97,32 @@ def save_scheduler(items):
     save_json(SCHEDULER_FILE, items)
 
 
-def settings():
-    return video_core._load_settings()
+def settings(token=None):
+    return video_core._load_settings(token)
 
 
-def set_settings(s):
-    current = video_core._load_settings()
+def set_settings(s, token=None):
+    current = video_core._load_settings(token)
     merged = dict(current)
     for k, v in s.items():
         if k.startswith("api_key_") and not str(v).strip():
             continue
         merged[k] = v
-    video_core.save_settings(merged)
+    video_core.save_settings(merged, token)
+
+
+def _session_token():
+    return (request.headers.get("X-Session-Token") or "").strip() or None
+
+
+def public_settings(token=None):
+    """Kirim pengaturan tanpa menampilkan nilai key."""
+    s = settings(token)
+    out = {k: v for k, v in s.items() if not k.startswith("api_key_")}
+    for k in KEY_FIELDS:
+        out["has_" + k] = bool(s.get(k))
+    out["session"] = bool(token)
+    return out
 
 
 KEY_FIELDS = [
@@ -120,15 +134,6 @@ KEY_FIELDS = [
     "api_key_huggingface",
     "api_key_video",
 ]
-
-
-def public_settings():
-    """Kirim pengaturan tanpa menampilkan nilai key."""
-    s = settings()
-    out = {k: v for k, v in s.items() if not k.startswith("api_key_")}
-    for k in KEY_FIELDS:
-        out["has_" + k] = bool(s.get(k))
-    return out
 
 
 def _safe_text(value, limit=300):
@@ -177,10 +182,12 @@ def run_job(job):
     voice = settings_dict.get("voice", "female")
     preset = settings_dict.get("preset", "1080x1920")
     duration = settings_dict.get("duration_sec") or None
+    session = job.get("session")
     try:
         res = video_core.generate(pid, text=text, image_path=settings_dict.get("image_path"),
                                 audio_path=settings_dict.get("audio_path"), voice=voice,
-                                preset=preset, duration_sec=duration)
+                                preset=preset, duration_sec=duration,
+                                settings=video_core._load_settings(session) if session else None)
         _finish_project_generation(pid, res)
     except Exception as e:
         _finish_project_generation(pid, {"ok": False, "error": str(e), "log": [str(e)]})
@@ -246,21 +253,22 @@ def index():
 
 @app.route("/api/settings", methods=["GET"])
 def api_settings_get():
-    return jsonify(public_settings())
+    return jsonify(public_settings(_session_token()))
 
 
 @app.route("/api/settings", methods=["POST"])
 def api_settings_save():
     data = request.get_json(force=True, silent=True) or {}
-    set_settings(data)
-    return jsonify({"ok": True, "settings": public_settings()})
+    token = _session_token()
+    set_settings(data, token)
+    return jsonify({"ok": True, "settings": public_settings(token)})
 
 
 @app.route("/api/settings/test", methods=["POST"])
 def api_settings_test():
     data = request.get_json(force=True, silent=True) or {}
     provider = (data.get("provider") or "").strip().lower()
-    s = settings()
+    s = settings(_session_token())
     key = (data.get("key") or "").strip()
     endpoint = (data.get("endpoint") or "").strip()
     model = (data.get("model") or "").strip()
@@ -440,6 +448,7 @@ def api_generate(pid):
     def _abs(p):
         return str(Path(p).resolve()) if p else None
 
+    gen_settings = video_core._load_settings(_session_token()) if _session_token() else None
     try:
         result = video_core.generate(
             pid,
@@ -452,6 +461,7 @@ def api_generate(pid):
             quality=quality,
             custom_w=custom_w,
             custom_h=custom_h,
+            settings=gen_settings,
             on_progress=lambda m: print(f"[{pid}] {m}"),
         )
     except Exception as e:
@@ -536,6 +546,7 @@ def api_scheduler_post():
         "last_run": None,
         "last_status": None,
         "created": now_iso(),
+        "session": _session_token(),
     }
     jobs.append(job)
     save_scheduler(jobs)
@@ -572,8 +583,8 @@ def api_scheduler_toggle(jid):
 
 
 # ---------- Chat ----------
-def _chat_with_llm(message):
-    s = settings()
+def _chat_with_llm(message, token=None):
+    s = settings(token)
     provider = (s.get("chat_provider") or "offline").strip().lower()
     if provider not in ("mistral", "openai", "custom"):
         return None
@@ -619,7 +630,7 @@ def api_chat():
     elif "threads" in lowered or "facebook" in lowered:
         preset = "1080x1350"
 
-    reply = _chat_with_llm(message)
+    reply = _chat_with_llm(message, _session_token())
     if reply:
         return jsonify({"ok": True, "reply": reply, "preset": preset, "source": "llm"})
 

@@ -77,8 +77,21 @@ function fmtDate(iso) {
   catch { return iso; }
 }
 
+const SESSION_STORE = "video_ai_session_token";
+
+function sessionToken() {
+  let t = null;
+  try { t = localStorage.getItem(SESSION_STORE); } catch (e) {}
+  if (!t) {
+    t = (crypto.randomUUID ? crypto.randomUUID() : Date.now() + Math.random().toString(16).slice(2));
+    try { localStorage.setItem(SESSION_STORE, t); } catch (e) {}
+  }
+  return t;
+}
+
 async function api(path, opts = {}) {
-  const res = await fetch(path, opts);
+  const headers = Object.assign({ "X-Session-Token": sessionToken() }, opts.headers || {});
+  const res = await fetch(path, { ...opts, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok && !data.ok) throw new Error(data.error || res.statusText);
   return data;
