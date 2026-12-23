@@ -42,7 +42,7 @@ Buka `TUTORIAL.md` untuk panduan lengkap per modul + contoh + troubleshooting.
 
 Kode proyek ini open source di bawah Apache License 2.0 (lihat `LICENSE` dan `NOTICE`).
 
-Hak Cipta (C) 2026 Muhammad Syafii Tampubolon Sitakko Hoda Siboro (No. Silsilah 19). Angka 19 adalah nomor silsilah pribadi, bukan tahun.
+Hak Cipta (C) 2026 Muhammad Syafii Tampubolon Sitakko Hoda Siboro (19). Angka 19 adalah nomor silsilah pribadi, bukan tahun.
 
 Situs: https://syafiivideo-ai.pages.dev/
 
