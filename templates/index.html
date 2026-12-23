@@ -34,7 +34,12 @@
 </nav>
 
 <main class="container">
-  <h1 id="pageTitle" class="page-title">Buat Video</h1>
+  <div class="page-head">
+    <div>
+      <h1 id="pageTitle" class="page-title">Buat Video</h1>
+      <p id="pageDesc" class="page-desc">Buat video dari teks, suara, dan gambar.</p>
+    </div>
+  </div>
 
   <!-- GENERATE -->
   <section id="tab-generate" class="tab-panel">
@@ -119,8 +124,15 @@
   <!-- CHAT -->
   <section id="tab-chat" class="tab-panel hidden">
     <div class="card chat-card">
-      <div id="chatMessages" class="chat"></div>
-      <div class="row">
+      <div class="card-head chat-head">
+        <div>
+          <h2>Chat AI Video</h2>
+          <p class="muted chat-sub">Tanyakan ide, prompt, atau bantu memilih preset.</p>
+        </div>
+        <span class="pill">Aktif</span>
+      </div>
+      <div id="chatMessages" class="chat" aria-live="polite"></div>
+      <div class="row chat-composer">
         <input id="chatInput" type="text" placeholder="misal: buat video tiktok tentang produk hari ini">
         <button id="chatSendBtn" class="btn btn-primary">Kirim</button>
       </div>
@@ -130,8 +142,17 @@
   <!-- PRESETS -->
   <section id="tab-presets" class="tab-panel hidden">
     <div class="card">
-      <h2>Preset Ukuran Media Sosial</h2>
+      <div class="card-head">
+        <div>
+          <h2>Preset Ukuran Media Sosial</h2>
+          <p class="muted">Pilih ukuran yang cocok, lalu buka tab Buat Video.</p>
+        </div>
+        <button id="resetPresetBtn" class="btn btn-outline btn-sm" type="button">Reset</button>
+      </div>
       <div class="preset-grid" id="presetGrid"></div>
+      <div class="hint">
+        Preset ini menentukan rasio dan resolusi kerja. Untuk ukuran lain, pilih "Ukuran Custom" di studio pembuatan.
+      </div>
     </div>
   </section>
 
@@ -139,7 +160,7 @@
   <section id="tab-projects" class="tab-panel hidden">
     <div class="card">
       <div class="card-head"><h2>Proyek Anda</h2><button id="createProjectBtn2" class="btn btn-primary">+ Buat Proyek</button></div>
-      <div id="projectsList"></div>
+      <div id="projectsList" class="projects-grid"></div>
     </div>
   </section>
 
@@ -147,60 +168,106 @@
   <section id="tab-history" class="tab-panel hidden">
     <div class="card">
       <h2>Riwayat Pembuatan</h2>
-      <div id="historyList"></div>
+      <div id="historyList" class="history-list"></div>
     </div>
   </section>
 
   <!-- SETTINGS -->
   <section id="tab-settings" class="tab-panel hidden">
+    <div class="settings-grid">
     <div class="card">
-      <h2>Pengaturan</h2>
+      <div class="card-head">
+        <div>
+          <h2>Kunci API</h2>
+          <p class="muted">Isi kunci provider yang akan dipakai untuk generate.</p>
+        </div>
+        <span class="pill">Rahasia</span>
+      </div>
+
       <div class="field">
         <span>API Key Wav2Lip</span>
         <div class="row">
-          <input id="apiKeyWav2Lip" type="password" placeholder="Key Wav2Lip...">
-          <button class="btn btn-outline btn-sm" onclick="testKey('wav2lip')">Test</button>
+          <input id="apiKeyWav2Lip" type="password" placeholder="Key Wav2Lip..." autocomplete="off">
+          <button class="btn btn-outline btn-sm" type="button" onclick="testKey('wav2lip')">Test</button>
         </div>
       </div>
       <div class="field">
         <span>API Key OpenAI</span>
         <div class="row">
-          <input id="apiKeyOpenAI" type="password" placeholder="sk-...">
-          <button class="btn btn-outline btn-sm" onclick="testKey('openai')">Test</button>
+          <input id="apiKeyOpenAI" type="password" placeholder="sk-..." autocomplete="off">
+          <button class="btn btn-outline btn-sm" type="button" onclick="testKey('openai')">Test</button>
         </div>
       </div>
       <div class="field">
         <span>API Key ElevenLabs</span>
         <div class="row">
-          <input id="apiKeyElevenLabs" type="password" placeholder="Key ElevenLabs...">
-          <button class="btn btn-outline btn-sm" onclick="testKey('elevenlabs')">Test</button>
+          <input id="apiKeyElevenLabs" type="password" placeholder="Key ElevenLabs..." autocomplete="off">
+          <button class="btn btn-outline btn-sm" type="button" onclick="testKey('elevenlabs')">Test</button>
         </div>
       </div>
       <div class="field">
         <span>API Key Custom</span>
         <div class="row">
-          <input id="apiKeyCustom" type="password" placeholder="Key Lainnya...">
-          <button class="btn btn-outline btn-sm" onclick="testKey('custom')">Test</button>
+          <input id="apiKeyCustom" type="password" placeholder="Key Lainnya..." autocomplete="off">
+          <button class="btn btn-outline btn-sm" type="button" onclick="testKey('custom')">Test</button>
         </div>
       </div>
+      <div class="hint">
+        Kunci API milik Anda. Jangan bagikan ke orang lain; hapus kunci yang tidak dipakai.
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Endpoint &amp; Fallback</h2>
+          <p class="muted">Atur tujuan eksekusi dan pengulangan saat ada galat.</p>
+        </div>
+      </div>
+
       <label class="field"><span>API Endpoint</span><input id="apiEndpoint" type="text"></label>
       <label class="check"><input id="autoFallback" type="checkbox"> Aktifkan fallback otomatis</label>
       <label class="field"><span>Jumlah percobaan ulang</span><input id="retryAttempts" type="number" min="0" max="10"></label>
-      <button id="saveSettingsBtn" class="btn btn-primary">Simpan</button>
+
+      <button id="saveSettingsBtn" class="btn btn-primary btn-lg" type="button">Simpan Pengaturan</button>
+      <div class="hint">
+        Simpan setelah selesai. Perubahan berlaku untuk generate berikutnya.
+      </div>
     </div>
+  </div>
   </section>
 
   <!-- SCHEDULER -->
   <section id="tab-scheduler" class="tab-panel hidden">
+    <div class="scheduler-grid">
     <div class="card">
-      <h2>Jadwal Otomatis</h2>
+      <div class="card-head">
+        <div>
+          <h2>Tambah Jadwal</h2>
+          <p class="muted">Atur project dan cron untuk generate otomatis.</p>
+        </div>
+        <span class="pill">Cron</span>
+      </div>
       <div class="grid-2">
         <label class="field"><span>Proyek</span><select id="schedProject"></select></label>
         <label class="field"><span>Cron (mis. 0 9 * * *)</span><input id="schedCron" placeholder="0 9 * * *"></label>
       </div>
-      <button id="addScheduleBtn" class="btn btn-primary">+ Tambah Jadwal</button>
+      <button id="addScheduleBtn" class="btn btn-primary btn-lg" type="button">+ Tambah Jadwal</button>
+      <div class="hint">
+        Format cron 5 bagian: menit, jam, hari bulan, bulan, hari minggu. Contoh "0 9 * * *" = pukul 09.00 tiap hari.
+      </div>
     </div>
-    <div id="schedulerList" class="sched-list"></div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Jadwal Aktif</h2>
+          <p class="muted">Daftar jadwal dan status terakhirnya.</p>
+        </div>
+      </div>
+      <div id="schedulerList" class="sched-list"></div>
+    </div>
+  </div>
   </section>
 </main>
 

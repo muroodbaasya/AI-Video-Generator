@@ -38,6 +38,16 @@ const TAB_TITLES = {
   scheduler: "Jadwal Otomatis",
 };
 
+const TAB_DESCRIPTIONS = {
+  generate: "Buat video dari teks, suara, dan gambar. Pilih ukuran, suara, dan durasi di bawah.",
+  chat: "Tanyakan ide atau minta bantu membuat prompt untuk video.",
+  presets: "Pilih ukuran dan rasio yang cocok untuk platform Anda.",
+  projects: "Kelola proyek, hasil, dan log pembuatan video.",
+  history: "Lihat ringkasan log pembuatan dari semua proyek.",
+  settings: "Kelola kunci API, endpoint, dan pengaturan fallback.",
+  scheduler: "Buat jadwal otomatis untuk project tertentu.",
+};
+
 // ---------- Helpers ----------
 function el(tag, attrs = {}, children = []) {
   const n = document.createElement(tag);
@@ -98,6 +108,8 @@ function showTab(tab) {
   $$(".nav-link").forEach(a => a.classList.toggle("active", a.dataset.tab === tab));
   const title = $("#pageTitle");
   if (title) title.textContent = TAB_TITLES[tab] || "Video AI Virtual";
+  const desc = $("#pageDesc");
+  if (desc) desc.textContent = TAB_DESCRIPTIONS[tab] || "";
   if (tab === "projects") renderProjects();
   if (tab === "history") renderHistory();
   if (tab === "scheduler") renderScheduler();
@@ -118,6 +130,7 @@ async function init() {
     S.projects = projects;
 
     renderPresetOptions();
+    renderPresetGrid();
     renderVoiceOptions();
     renderSettingsForm();
     renderProjects();
@@ -148,6 +161,71 @@ function toggleCustomSize() {
   const row = $("#customSize");
   if (!row) return;
   row.classList.toggle("hidden", $("#preset").value !== "custom");
+}
+
+function updatePresetActive() {
+  const sel = $("#preset");
+  if (!sel) return;
+  const current = sel.value;
+  $$("#presetGrid .preset-card").forEach(card => {
+    const active = card.dataset.preset === current;
+    card.classList.toggle("is-active", active);
+    card.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+
+function renderPresetGrid() {
+  const box = $("#presetGrid");
+  if (!box) return;
+  box.innerHTML = "";
+
+  PRESET_LIST.forEach(p => {
+    const card = el("button", {
+      type: "button",
+      class: "preset-card",
+      "data-preset": p.key,
+      "aria-pressed": "false",
+      onclick: () => {
+        $("#preset").value = p.key;
+        toggleCustomSize();
+        updatePresetActive();
+        toast(`Preset ${p.label} dipilih. Buka tab Buat Video.`, "success");
+      },
+    }, [
+      el("div", { class: "preset-top" }, [
+        el("span", { class: "preset-icon", text: p.icon }),
+        el("span", { class: "preset-ratio", text: `${p.w}×${p.h}` }),
+      ]),
+      el("div", { class: "preset-preview", style: `aspect-ratio: ${p.w} / ${p.h};` }),
+      el("div", { class: "preset-label" }, p.label),
+      el("div", { class: "preset-meta" }, `${p.w} × ${p.h} px`),
+    ]);
+    box.appendChild(card);
+  });
+
+  const custom = el("button", {
+    type: "button",
+    class: "preset-card is-custom",
+    "data-preset": "custom",
+    "aria-pressed": "false",
+    onclick: () => {
+      $("#preset").value = "custom";
+      toggleCustomSize();
+      updatePresetActive();
+      $("#customW").focus();
+      toast("Isi ukuran custom di studio pembuatan.", "info");
+    },
+  }, [
+    el("div", { class: "preset-top" }, [
+      el("span", { class: "preset-icon", text: "✨" }),
+      el("span", { class: "preset-ratio", text: "Custom" }),
+    ]),
+    el("div", { class: "preset-preview preset-preview-custom" }),
+    el("div", { class: "preset-label" }, "Ukuran Custom"),
+    el("div", { class: "preset-meta" }, "Tentukan lebar dan tinggi sendiri"),
+  ]);
+  box.appendChild(custom);
+  updatePresetActive();
 }
 
 function handleFiles() {
@@ -315,12 +393,20 @@ async function renderProjects() {
     if (p.output) {
       card.appendChild(el("video", { controls: true, src: `/video/${p.output}?t=${Date.now()}`, class: "project-video" }));
       card.appendChild(el("a", { href: `/api/download/${p.id}`, class: "btn", text: "⬇ Unduh Video" }));
+    } else {
+      card.appendChild(el("div", { class: "project-placeholder" }, "Belum ada hasil video."));
     }
+
+    card.appendChild(el("div", { class: "project-meta" }, [
+      el("span", { text: `Dibuat ${p.created ? fmtDate(p.created) : "tanggal belum tersedia"}` }),
+      el("span", { text: `Log ${(p.log || []).length}` }),
+      p.last_run ? el("span", { text: `Terakhir ${fmtDate(p.last_run)}` }) : null,
+    ]));
 
     const actions = el("div", { class: "project-actions" });
     actions.appendChild(el("button", {
       class: "btn",
-      text: "✨ Generate / Regenerate",
+      text: "✨ Generate / Regenerasi",
       onclick: () => {
         S.selectedProjectId = p.id;
         const pn = $("#projectName");
@@ -328,11 +414,10 @@ async function renderProjects() {
         document.querySelector('.tab[data-tab="generate"]').click();
       }
     }));
-    actions.appendChild(el("button", {
-      class: "btn btn-outline",
-      text: "📋 Lihat Log",
-      onclick: () => alert(JSON.stringify(p.log || [], null, 2))
-    }));
+    actions.appendChild(el("details", { class: "project-logs" }, [
+      el("summary", { text: "📋 Lihat Log" }),
+      el("pre", { class: "log-pre", html: JSON.stringify(p.log || [], null, 2) }),
+    ]));
     card.appendChild(actions);
     box.appendChild(card);
   });
@@ -466,10 +551,12 @@ async function renderScheduler() {
     return;
   }
   jobs.forEach(j => {
-    const row = el("div", { class: "card sched-row" }, [
+    const project = S.projects.find(p => p.id === j.project_id);
+    const projectName = project ? project.name : (j.project_id || "-");
+    const row = el("div", { class: "sched-row" }, [
       el("div", { class: "sched-info" }, [
         el("div", { class: "sched-cron" }, j.schedule?.cron || j.schedule?.at || "Manual"),
-        el("div", { class: "sched-meta" }, `Proyek: ${j.project_id || "-"} | Status: ${j.last_status || "belum dijalankan"} | Aktif: ${j.enabled ? "ya" : "tidak"}`),
+        el("div", { class: "sched-meta" }, `Proyek: ${projectName} | Status: ${j.last_status || "belum dijalankan"} | Aktif: ${j.enabled ? "ya" : "tidak"}`),
       ]),
       el("div", { class: "sched-actions" }, [
         el("button", {
@@ -542,7 +629,18 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#addScheduleBtn").addEventListener("click", addSchedule);
 
   const presetSel = $("#preset");
-  if (presetSel) presetSel.addEventListener("change", toggleCustomSize);
+  if (presetSel) presetSel.addEventListener("change", () => {
+    toggleCustomSize();
+    updatePresetActive();
+  });
+
+  const resetPresetBtn = $("#resetPresetBtn");
+  if (resetPresetBtn) resetPresetBtn.addEventListener("click", () => {
+    $("#preset").value = PRESET_LIST[0].key;
+    toggleCustomSize();
+    updatePresetActive();
+    toast("Preset direset ke ukuran utama.", "info");
+  });
 
   // Tab generate: auto create project if none
   document.querySelector('.nav-link[data-tab="generate"]').addEventListener("click", () => {
