@@ -37,3 +37,15 @@ Demo tunggal: `python3 -m claude_toolkit`.
 ## Lihat detail
 
 Buka `TUTORIAL.md` untuk panduan lengkap per modul + contoh + troubleshooting.
+
+## Lisensi dan kontak
+
+Kode proyek ini open source di bawah Apache License 2.0 (lihat `LICENSE` dan `NOTICE`).
+
+Hak Cipta (C) 2026 Muhammad Syafii Tampubolon Sitakko Hoda Siboro (19).
+
+Situs: https://syafiivideo-ai.pages.dev/
+
+Untuk informasi/kontak: WhatsApp +62 822-6199-4238 (0822-6199-4238), https://wa.me/6282261994238. Nomor ini untuk informasi/kontak, bukan syarat izin dan bukan larangan; penggunaan tetap diizinkan lisensi.
+
+Ketentuan layanan: `TERMS.md`. Privasi: `PRIVACY.md`.
