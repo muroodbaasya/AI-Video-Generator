@@ -8,3 +8,5 @@ outputs/
 uploads/
 projects/
 flask.log
+functions/
+dist/
