@@ -468,27 +468,65 @@ async function renderHistory() {
 }
 
 // ---------- Settings ----------
+function updateKeyStatus(s) {
+  const chatKeys = [
+    ["api_key_mistral", "Mistral"],
+    ["api_key_openai", "OpenAI"],
+    ["api_key_custom", "Custom chat"],
+  ].filter(([k]) => s["has_" + k]).map(([, label]) => label);
+  const renderKeys = [
+    ["api_key_huggingface", "Hugging Face"],
+    ["api_key_wav2lip", "Wav2Lip/Space"],
+    ["api_key_elevenlabs", "ElevenLabs"],
+    ["api_key_video", "Video/Custom"],
+  ].filter(([k]) => s["has_" + k]).map(([, label]) => label);
+
+  $("#chatKeyStatus").textContent = chatKeys.length
+    ? "Key chat tersimpan: " + chatKeys.join(", ") + " (nilai tidak ditampilkan)."
+    : "Belum ada key chat tersimpan.";
+  $("#renderKeyStatus").textContent = renderKeys.length
+    ? "Key render tersimpan: " + renderKeys.join(", ") + " (nilai tidak ditampilkan)."
+    : "Belum ada key render tersimpan.";
+}
+
 function renderSettingsForm() {
   const s = S.settings;
   if (!s) return;
-  $("#apiKeyWav2Lip").value = s.api_key_wav2lip || "";
-  $("#apiKeyOpenAI").value = s.api_key_openai || "";
-  $("#apiKeyElevenLabs").value = s.api_key_elevenlabs || "";
-  $("#apiKeyCustom").value = s.api_key_custom || "";
-  $("#apiEndpoint").value = s.api_endpoint || "";
+  $("#chatProvider").value = s.chat_provider || "offline";
+  $("#chatEndpoint").value = s.chat_endpoint || "https://api.mistral.ai/v1";
+  $("#chatModel").value = s.chat_model || "mistral-small-latest";
+  $("#apiEndpoint").value = s.api_endpoint || "https://manavisrani07-gradio-lipsync-wav2lip.hf.space";
+  $("#renderModel").value = s.render_model || "kuning233/wav2lip-hf";
+  $("#elevenlabsVoiceId").value = s.elevenlabs_voice_id || "";
   $("#autoFallback").checked = !!s.auto_fallback;
   $("#retryAttempts").value = s.retry_attempts ?? 2;
+
+  // Key tidak dikirim kembali oleh API untuk keamanan; biarkan kosong.
+  ["apiKeyMistral", "apiKeyOpenAI", "apiKeyCustom", "apiKeyHuggingFace",
+   "apiKeyWav2Lip", "apiKeyElevenLabs", "apiKeyVideo"].forEach(id => {
+    const node = $(`#${id}`);
+    if (node) node.value = "";
+  });
+  updateKeyStatus(s);
 }
 
 async function saveSettings() {
   const data = {
-    api_key_wav2lip: $("#apiKeyWav2Lip").value,
-    api_key_openai: $("#apiKeyOpenAI").value,
-    api_key_elevenlabs: $("#apiKeyElevenLabs").value,
-    api_key_custom: $("#apiKeyCustom").value,
-    api_endpoint: $("#apiEndpoint").value,
+    chat_provider: $("#chatProvider").value,
+    chat_endpoint: $("#chatEndpoint").value.trim(),
+    chat_model: $("#chatModel").value.trim(),
+    api_endpoint: $("#apiEndpoint").value.trim(),
+    render_model: $("#renderModel").value.trim(),
+    elevenlabs_voice_id: $("#elevenlabsVoiceId").value.trim(),
     auto_fallback: $("#autoFallback").checked,
     retry_attempts: parseInt($("#retryAttempts").value) || 0,
+    api_key_mistral: $("#apiKeyMistral").value.trim(),
+    api_key_openai: $("#apiKeyOpenAI").value.trim(),
+    api_key_custom: $("#apiKeyCustom").value.trim(),
+    api_key_huggingface: $("#apiKeyHuggingFace").value.trim(),
+    api_key_wav2lip: $("#apiKeyWav2Lip").value.trim(),
+    api_key_elevenlabs: $("#apiKeyElevenLabs").value.trim(),
+    api_key_video: $("#apiKeyVideo").value.trim(),
   };
   try {
     const r = await api("/api/settings", {
@@ -497,6 +535,7 @@ async function saveSettings() {
       body: JSON.stringify(data),
     });
     S.settings = r.settings;
+    updateKeyStatus(r.settings);
     toast("Settings disimpan", "success");
   } catch (e) {
     toast("Gagal simpan: " + e.message, "error");
@@ -504,13 +543,22 @@ async function saveSettings() {
 }
 
 async function testKey(provider) {
-  let keyInput, label;
-  if (provider === "wav2lip") { keyInput = $("#apiKeyWav2Lip"); label = "Wav2Lip"; }
-  else if (provider === "openai") { keyInput = $("#apiKeyOpenAI"); label = "OpenAI"; }
-  else if (provider === "elevenlabs") { keyInput = $("#apiKeyElevenLabs"); label = "ElevenLabs"; }
-  else { keyInput = $("#apiKeyCustom"); label = "Custom"; }
-
+  const inputs = {
+    mistral: ["#apiKeyMistral", "#chatEndpoint", "#chatModel"],
+    openai: ["#apiKeyOpenAI", null, null],
+    custom: ["#apiKeyCustom", "#chatEndpoint", "#chatModel"],
+    huggingface: ["#apiKeyHuggingFace", null, null],
+    elevenlabs: ["#apiKeyElevenLabs", null, null],
+    wav2lip: ["#apiKeyWav2Lip", "#apiEndpoint", null],
+    video: ["#apiKeyVideo", "#apiEndpoint", null],
+  };
+  const pair = inputs[provider] || ["#apiKeyCustom", null, null];
+  const keyInput = $(pair[0]);
   const key = keyInput ? keyInput.value.trim() : "";
+  const payload = { provider, key };
+  if (pair[1]) payload.endpoint = $(pair[1]).value.trim();
+  if (pair[2]) payload.model = $(pair[2]).value.trim();
+
   const btn = event.target;
   btn.disabled = true;
   btn.textContent = "Testing...";
@@ -518,9 +566,10 @@ async function testKey(provider) {
     const r = await api("/api/settings/test", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider, key }),
+      body: JSON.stringify(payload),
     });
-    toast(r.message || "Valid!", "success");
+    if (r.ok) toast(r.message || "Valid!", "success");
+    else toast(r.message || "Uji gagal", "error");
   } catch (e) {
     toast(`Gagal: ${e.message}`, "error");
   } finally {

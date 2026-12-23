@@ -183,17 +183,26 @@
     <div class="card">
       <div class="card-head">
         <div>
-          <h2>Kunci API</h2>
-          <p class="muted">Isi kunci provider yang akan dipakai untuk generate.</p>
+          <h2>Chat &amp; Prompt</h2>
+          <p class="muted">Kunci untuk LLM chat/prompt. Kalau kosong, chat memakai saran preset.</p>
         </div>
         <span class="pill">Rahasia</span>
       </div>
 
+      <label class="field"><span>Provider Chat</span>
+        <select id="chatProvider">
+          <option value="offline">Offline / saran preset</option>
+          <option value="mistral">Mistral</option>
+          <option value="openai">OpenAI</option>
+          <option value="custom">Custom OpenAI-compatible</option>
+        </select>
+      </label>
+
       <div class="field">
-        <span>API Key Wav2Lip</span>
+        <span>API Key Mistral</span>
         <div class="row">
-          <input id="apiKeyWav2Lip" type="password" placeholder="Key Wav2Lip..." autocomplete="off">
-          <button class="btn btn-outline btn-sm" type="button" onclick="testKey('wav2lip')">Test</button>
+          <input id="apiKeyMistral" type="password" placeholder="Key Mistral..." autocomplete="off">
+          <button class="btn btn-outline btn-sm" type="button" onclick="testKey('mistral')">Test</button>
         </div>
       </div>
       <div class="field">
@@ -204,6 +213,46 @@
         </div>
       </div>
       <div class="field">
+        <span>API Key Custom Chat</span>
+        <div class="row">
+          <input id="apiKeyCustom" type="password" placeholder="Key Lainnya..." autocomplete="off">
+          <button class="btn btn-outline btn-sm" type="button" onclick="testKey('custom')">Test</button>
+        </div>
+      </div>
+
+      <label class="field"><span>Endpoint Chat</span><input id="chatEndpoint" type="text" placeholder="https://api.mistral.ai/v1"></label>
+      <label class="field"><span>Model Chat</span><input id="chatModel" type="text" placeholder="mistral-small-latest"></label>
+
+      <div class="hint" id="chatKeyStatus"></div>
+      <div class="hint">
+        Kunci milik Anda. Server tidak menampilkan nilai key; simpan untuk dipakai chat berikutnya.
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Render &amp; Generate</h2>
+          <p class="muted">Kunci untuk video/wajah, suara, dan provider render.</p>
+        </div>
+        <span class="pill">Rahasia</span>
+      </div>
+
+      <div class="field">
+        <span>API Key Hugging Face</span>
+        <div class="row">
+          <input id="apiKeyHuggingFace" type="password" placeholder="Token HF..." autocomplete="off">
+          <button class="btn btn-outline btn-sm" type="button" onclick="testKey('huggingface')">Test</button>
+        </div>
+      </div>
+      <div class="field">
+        <span>API Key Wav2Lip / Space</span>
+        <div class="row">
+          <input id="apiKeyWav2Lip" type="password" placeholder="Key Wav2Lip..." autocomplete="off">
+          <button class="btn btn-outline btn-sm" type="button" onclick="testKey('wav2lip')">Test</button>
+        </div>
+      </div>
+      <div class="field">
         <span>API Key ElevenLabs</span>
         <div class="row">
           <input id="apiKeyElevenLabs" type="password" placeholder="Key ElevenLabs..." autocomplete="off">
@@ -211,14 +260,19 @@
         </div>
       </div>
       <div class="field">
-        <span>API Key Custom</span>
+        <span>API Key Video / Custom Render</span>
         <div class="row">
-          <input id="apiKeyCustom" type="password" placeholder="Key Lainnya..." autocomplete="off">
-          <button class="btn btn-outline btn-sm" type="button" onclick="testKey('custom')">Test</button>
+          <input id="apiKeyVideo" type="password" placeholder="Key Video..." autocomplete="off">
+          <button class="btn btn-outline btn-sm" type="button" onclick="testKey('video')">Test</button>
         </div>
       </div>
+
+      <label class="field"><span>Model Render</span><input id="renderModel" type="text" placeholder="kuning233/wav2lip-hf"></label>
+      <label class="field"><span>Voice ID ElevenLabs (opsional)</span><input id="elevenlabsVoiceId" type="text" placeholder="Kosong = TTS offline"></label>
+
+      <div class="hint" id="renderKeyStatus"></div>
       <div class="hint">
-        Kunci API milik Anda. Jangan bagikan ke orang lain; hapus kunci yang tidak dipakai.
+        Key ini diuji koneksinya; renderer aktif masih memakai Space/fallback sampai provider render tersambung.
       </div>
     </div>
 
@@ -226,17 +280,17 @@
       <div class="card-head">
         <div>
           <h2>Endpoint &amp; Fallback</h2>
-          <p class="muted">Atur tujuan eksekusi dan pengulangan saat ada galat.</p>
+          <p class="muted">Atur tujuan render dan pengulangan saat ada galat.</p>
         </div>
       </div>
 
-      <label class="field"><span>API Endpoint</span><input id="apiEndpoint" type="text"></label>
+      <label class="field"><span>Endpoint Render / Space</span><input id="apiEndpoint" type="text"></label>
       <label class="check"><input id="autoFallback" type="checkbox"> Aktifkan fallback otomatis</label>
       <label class="field"><span>Jumlah percobaan ulang</span><input id="retryAttempts" type="number" min="0" max="10"></label>
 
       <button id="saveSettingsBtn" class="btn btn-primary btn-lg" type="button">Simpan Pengaturan</button>
       <div class="hint">
-        Simpan setelah selesai. Perubahan berlaku untuk generate berikutnya.
+        Simpan setelah selesai. Key yang dikosongkan tidak akan menghapus key tersimpan.
       </div>
     </div>
   </div>

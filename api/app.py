@@ -102,7 +102,48 @@ def settings():
 
 
 def set_settings(s):
-    video_core.save_settings(s)
+    current = video_core._load_settings()
+    merged = dict(current)
+    for k, v in s.items():
+        if k.startswith("api_key_") and not str(v).strip():
+            continue
+        merged[k] = v
+    video_core.save_settings(merged)
+
+
+KEY_FIELDS = [
+    "api_key_wav2lip",
+    "api_key_openai",
+    "api_key_elevenlabs",
+    "api_key_custom",
+    "api_key_mistral",
+    "api_key_huggingface",
+    "api_key_video",
+]
+
+
+def public_settings():
+    """Kirim pengaturan tanpa menampilkan nilai key."""
+    s = settings()
+    out = {k: v for k, v in s.items() if not k.startswith("api_key_")}
+    for k in KEY_FIELDS:
+        out["has_" + k] = bool(s.get(k))
+    return out
+
+
+def _safe_text(value, limit=300):
+    text = str(value or "").replace("\n", " ")[:limit]
+    return text
+
+
+def _redact(text, key):
+    if not key:
+        return _safe_text(text)
+    return _safe_text(str(text).replace(key, "[redacted]"))
+
+
+def _chat_result(ok, message):
+    return jsonify({"ok": bool(ok), "message": message})
 
 
 def _finish_project_generation(project_id, result):
@@ -205,49 +246,104 @@ def index():
 
 @app.route("/api/settings", methods=["GET"])
 def api_settings_get():
-    return jsonify(settings())
+    return jsonify(public_settings())
+
+
+@app.route("/api/settings", methods=["POST"])
+def api_settings_save():
+    data = request.get_json(force=True, silent=True) or {}
+    set_settings(data)
+    return jsonify({"ok": True, "settings": public_settings()})
 
 
 @app.route("/api/settings/test", methods=["POST"])
 def api_settings_test():
     data = request.get_json(force=True, silent=True) or {}
-    provider = data.get("provider")
-    key = data.get("key", "").strip()
+    provider = (data.get("provider") or "").strip().lower()
+    s = settings()
+    key = (data.get("key") or "").strip()
+    endpoint = (data.get("endpoint") or "").strip()
+    model = (data.get("model") or "").strip()
 
-    if not key:
-        return jsonify({"ok": False, "error": "API Key kosong"}), 400
+    saved_key = {
+        "mistral": "api_key_mistral",
+        "openai": "api_key_openai",
+        "huggingface": "api_key_huggingface",
+        "elevenlabs": "api_key_elevenlabs",
+        "wav2lip": "api_key_wav2lip",
+        "custom": "api_key_custom",
+        "video": "api_key_video",
+    }.get(provider)
+    if not key and saved_key:
+        key = s.get(saved_key) or ""
+
+    def fail(message):
+        return _chat_result(False, message)
+
+    if not key and provider not in ("wav2lip", "video"):
+        return fail("API Key kosong. Masukkan key atau simpan dulu di Settings.")
 
     try:
+        if provider == "mistral":
+            url = (endpoint or s.get("chat_endpoint") or "https://api.mistral.ai/v1").rstrip("/") + "/chat/completions"
+            model = model or s.get("chat_model") or "mistral-small-latest"
+            r = requests.post(url, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                              json={"model": model, "messages": [{"role": "user", "content": "ping"}],
+                                    "max_tokens": 1}, timeout=25)
+            if r.status_code == 200:
+                return _chat_result(True, "Kunci Mistral terbaca dan chat berhasil.")
+            return fail(f"Mistral menolak permintaan (HTTP {r.status_code}): {_redact(r.text, key)}")
+
         if provider == "openai":
-            # Test OpenAI API
-            r = requests.get("https://api.openai.com/v1/models", headers={"Authorization": f"Bearer {key}"}, timeout=10)
+            base = (endpoint or "https://api.openai.com/v1").rstrip("/")
+            r = requests.get(base + "/models", headers={"Authorization": f"Bearer {key}"}, timeout=20)
             if r.status_code == 200:
-                return jsonify({"ok": True, "message": "API Key OpenAI valid!"})
-            else:
-                return jsonify({"ok": False, "error": f"Gagal (Status {r.status_code}): {r.text[:150]}"}), 400
+                return _chat_result(True, "Kunci OpenAI terbaca dan endpoint model terjangkau.")
+            return fail(f"OpenAI menolak permintaan (HTTP {r.status_code}): {_redact(r.text, key)}")
 
-        elif provider == "elevenlabs":
-            # Test ElevenLabs API
-            r = requests.get("https://api.elevenlabs.io/v1/user", headers={"xi-api-key": key}, timeout=10)
+        if provider == "huggingface":
+            r = requests.get("https://huggingface.co/api/whoami-v2",
+                             headers={"Authorization": f"Bearer {key}"}, timeout=20)
             if r.status_code == 200:
-                return jsonify({"ok": True, "message": "API Key ElevenLabs valid!"})
-            else:
-                return jsonify({"ok": False, "error": f"Gagal (Status {r.status_code}): {r.text[:150]}"}), 400
+                return _chat_result(True, "Token Hugging Face terbaca.")
+            return fail(f"Hugging Face menolak token (HTTP {r.status_code}): {_redact(r.text, key)}")
 
-        elif provider == "wav2lip":
-            # Test HuggingFace / Space endpoint
-            s = settings()
-            endpoint = s.get("api_endpoint", "https://manavisrani07-gradio-lipsync-wav2lip.hf.space")
-            r = requests.get(endpoint, timeout=10)
+        if provider == "elevenlabs":
+            r = requests.get("https://api.elevenlabs.io/v1/user",
+                             headers={"xi-api-key": key}, timeout=20)
+            if r.status_code == 200:
+                return _chat_result(True, "Kunci ElevenLabs terbaca.")
+            return fail(f"ElevenLabs menolak kunci (HTTP {r.status_code}): {_redact(r.text, key)}")
+
+        if provider == "wav2lip":
+            url = endpoint or s.get("api_endpoint") or "https://manavisrani07-gradio-lipsync-wav2lip.hf.space"
+            r = requests.get(url, timeout=20)
             if r.status_code < 500:
-                return jsonify({"ok": True, "message": "Endpoint Space dapat diakses!"})
-            else:
-                return jsonify({"ok": False, "error": f"Space merespons status {r.status_code}"}), 400
-        else:
-            return jsonify({"ok": True, "message": "Format key disimpan (Custom)"})
+                return _chat_result(True, "Endpoint Space/Wav2Lip dapat diakses.")
+            return fail(f"Space/Wav2Lip merespons HTTP {r.status_code}.")
 
+        if provider == "custom":
+            url = (endpoint or s.get("chat_endpoint") or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
+            model = model or s.get("chat_model") or "gpt-4o-mini"
+            r = requests.post(url, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                              json={"model": model, "messages": [{"role": "user", "content": "ping"}],
+                                    "max_tokens": 1}, timeout=25)
+            if r.status_code == 200:
+                return _chat_result(True, "Kunci Custom dan endpoint chat terbaca.")
+            return fail(f"Custom chat menolak permintaan (HTTP {r.status_code}): {_redact(r.text, key)}")
+
+        if provider == "video":
+            url = endpoint or s.get("api_endpoint") or "https://manavisrani07-gradio-lipsync-wav2lip.hf.space"
+            r = requests.get(url, headers={"Authorization": f"Bearer {key}"}, timeout=20)
+            if r.status_code == 200:
+                return _chat_result(True, "Endpoint video dapat diakses.")
+            if r.status_code in (401, 403):
+                return fail(f"Endpoint video menolak key (HTTP {r.status_code}); cek kunci/akses provider.")
+            return fail(f"Endpoint video merespons HTTP {r.status_code}.")
+
+        return fail("Provider tidak dikenal. Pilih Mistral, OpenAI, Hugging Face, ElevenLabs, Wav2Lip, Custom, atau Video.")
     except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 400
+        return fail("Uji gagal: " + _redact(str(e), key))
 
 
 @app.route("/api/presets")
@@ -476,14 +572,43 @@ def api_scheduler_toggle(jid):
 
 
 # ---------- Chat ----------
+def _chat_with_llm(message):
+    s = settings()
+    provider = (s.get("chat_provider") or "offline").strip().lower()
+    if provider not in ("mistral", "openai", "custom"):
+        return None
+    key_field = {
+        "mistral": "api_key_mistral",
+        "openai": "api_key_openai",
+        "custom": "api_key_custom",
+    }.get(provider)
+    key = s.get(key_field) or ""
+    if not key:
+        return None
+    endpoint = (s.get("chat_endpoint") or "https://api.mistral.ai/v1").rstrip("/")
+    model = s.get("chat_model") or "mistral-small-latest"
+    try:
+        r = requests.post(endpoint + "/chat/completions",
+                          headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                          json={"model": model, "messages": [{"role": "user", "content": message[:2000]}],
+                                "max_tokens": 500}, timeout=30)
+        if r.status_code == 200:
+            data = r.json()
+            content = data["choices"][0]["message"]["content"]
+            return str(content)[:2000]
+    except Exception:
+        return None
+    return None
+
+
 @app.route("/api/chat", methods=["POST"])
 def api_chat():
-    """Chat sederhana: ubah pesan user jadi teks project / hint."""
+    """Chat: pakai LLM kalau provider/key tersedia, kalau tidak pakai saran preset."""
     data = request.get_json(force=True, silent=True) or {}
     message = (data.get("message") or "").strip()
     if not message:
         return jsonify({"ok": False, "error": "Pesan kosong"})
-    # Deteksi perintah sederhana
+    preset = "1080x1920"
     lowered = message.lower()
     if "tik tok" in lowered or "tiktok" in lowered:
         preset = "1080x1920"
@@ -493,8 +618,11 @@ def api_chat():
         preset = "1920x1080"
     elif "threads" in lowered or "facebook" in lowered:
         preset = "1080x1350"
-    else:
-        preset = "1080x1920"
+
+    reply = _chat_with_llm(message)
+    if reply:
+        return jsonify({"ok": True, "reply": reply, "preset": preset, "source": "llm"})
+
     presets_list = list(video_core.PRESETS.keys())
     return jsonify({
         "ok": True,
@@ -505,7 +633,8 @@ def api_chat():
             "voice & durasi."
         ),
         "preset": preset,
-        "suggestion": {"text": message[:200]}
+        "suggestion": {"text": message[:200]},
+        "source": "fallback",
     })
 
 
