@@ -45,15 +45,22 @@ def main():
     h = {"Authorization": f"Token {tok}"}
     base = f"https://www.pythonanywhere.com/api/v0/user/{USER}"
 
-    # Buat .env.pa dari .env lokal: hanya token HF + secret Flask (tanpa token GitHub/Cloudflare)
+    # Buat .env.pa dari .env lokal: token HF, key Sync.so (opsional), dan secret Flask
     src_env = (ROOT / ".env").read_text()
     hf = ""
+    sync_key = ""
     for line in src_env.splitlines():
         if line.startswith("HUGGINGFACE_TOKEN="):
             hf = line.split("=", 1)[1].strip()
+        if line.startswith("SYNC_SO_API_KEY="):
+            sync_key = line.split("=", 1)[1].strip()
     secret = os.environ.get("FLASK_SECRET_PA") or secrets.token_urlsafe(32)
-    (ROOT / ".env.pa").write_text(f"HUGGINGFACE_TOKEN={hf}\nFLASK_SECRET={secret}\n")
-    print("  ok .env.pa (HUGGINGFACE_TOKEN + FLASK_SECRET)")
+    lines = [f"HUGGINGFACE_TOKEN={hf}"]
+    if sync_key:
+        lines.append(f"SYNC_SO_API_KEY={sync_key}")
+    lines.append(f"FLASK_SECRET={secret}")
+    (ROOT / ".env.pa").write_text("\n".join(lines) + "\n")
+    print("  ok .env.pa (HUGGINGFACE_TOKEN" + (", SYNC_SO_API_KEY" if sync_key else "") + " + FLASK_SECRET)")
 
     for rel in FILES:
         src = ROOT / rel

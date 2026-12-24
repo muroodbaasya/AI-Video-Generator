@@ -266,13 +266,20 @@
           <button class="btn btn-outline btn-sm" type="button" onclick="testKey('video')">Test</button>
         </div>
       </div>
+      <div class="field">
+        <span>API Key Sync.so</span>
+        <div class="row">
+          <input id="apiKeySync" type="password" placeholder="Key Sync.so..." autocomplete="off">
+          <button class="btn btn-outline btn-sm" type="button" onclick="testKey('sync')">Test</button>
+        </div>
+      </div>
 
       <label class="field"><span>Model Render</span><input id="renderModel" type="text" placeholder="kuning233/wav2lip-hf"></label>
       <label class="field"><span>Voice ID ElevenLabs (opsional)</span><input id="elevenlabsVoiceId" type="text" placeholder="Kosong = TTS offline"></label>
 
       <div class="hint" id="renderKeyStatus"></div>
       <div class="hint">
-        Key ini diuji koneksinya. Hasil Space dipakai otomatis kalau filenya bisa diunduh; kalau tidak, app memakai fallback animasi dan mencatat alasannya di log.
+        Key Sync.so dipakai untuk lip-sync (sync-3, support gambar). Kalau Sync.so gagal dan provider Auto, app coba Space, lalu fallback animasi, dan log menyebut alasannya.
       </div>
     </div>
 
@@ -283,6 +290,15 @@
           <p class="muted">Atur tujuan render dan pengulangan saat ada galat.</p>
         </div>
       </div>
+
+      <label class="field"><span>Provider Render</span>
+        <select id="renderProvider">
+          <option value="auto">Auto (Sync.so, lalu Space)</option>
+          <option value="sync">Sync.so saja</option>
+          <option value="space">Space saja</option>
+          <option value="fallback">Fallback animasi saja</option>
+        </select>
+      </label>
 
       <label class="field"><span>Endpoint Render / Space</span><input id="apiEndpoint" type="text"></label>
       <label class="check"><input id="autoFallback" type="checkbox"> Aktifkan fallback otomatis</label>

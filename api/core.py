@@ -12,6 +12,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 BASE_DIR = Path(__file__).parent.parent
+# PythonAnywhere memakai nama file .env.pa; lokal memakai .env.
+load_dotenv(BASE_DIR / ".env.pa")
 UPLOAD_DIR = BASE_DIR / "uploads"
 OUTPUT_DIR = BASE_DIR / "outputs"
 ASSETS_DIR = BASE_DIR / "assets"
@@ -41,6 +43,8 @@ DEFAULT_SETTINGS = {
     "api_key_mistral": "",
     "api_key_huggingface": "",
     "api_key_video": "",
+    "api_key_sync": "",
+    "render_provider": "auto",
     "api_endpoint": "https://manavisrani07-gradio-lipsync-wav2lip.hf.space",
     "render_model": "kuning233/wav2lip-hf",
     "elevenlabs_voice_id": "",
@@ -299,6 +303,54 @@ def call_space_api(image_path, audio_path, out_path=None, timeout=240):
         return False, str(e)
 
 
+def syncso_generate(image_path, audio_path, out_path=None, model="sync-3", timeout=600, key=None):
+    """Lip-sync lewat API sync.so (sync-3 support gambar tetap). Return (ok, path/alasan)."""
+    key = key or os.getenv("SYNC_SO_API_KEY") or ""
+    if not key:
+        return False, "Sync.so belum punya API key"
+    out_path = out_path or str(OUTPUT_DIR / f"_syncso_{uuid4()}.mp4")
+    try:
+        with open(image_path, "rb") as img, open(audio_path, "rb") as aud:
+            files = {
+                "image": (os.path.basename(image_path), img, "image/png"),
+                "audio": (os.path.basename(audio_path), aud, "audio/wav"),
+            }
+            r = requests.post("https://api.sync.so/v2/generate", files=files,
+                              data={"model": model}, headers={"x-api-key": key}, timeout=60)
+        if r.status_code not in (200, 201):
+            return False, f"Sync.so HTTP {r.status_code}: {r.text[:300]}"
+        job = r.json()
+        jid = job.get("id")
+        if not jid:
+            return False, "Respons Sync.so tanpa id"
+
+        deadline = time.time() + timeout
+        last = "Sync.so belum selesai"
+        while time.time() < deadline:
+            time.sleep(5)
+            rr = requests.get(f"https://api.sync.so/v2/generate/{jid}",
+                             headers={"x-api-key": key}, timeout=30)
+            if rr.status_code != 200:
+                last = f"Status Sync.so HTTP {rr.status_code}"
+                continue
+            d = rr.json()
+            status = (d.get("status") or "").upper()
+            if status == "COMPLETED":
+                url = d.get("outputUrl") or d.get("output_url")
+                if not url:
+                    return False, "Sync.so selesai tanpa outputUrl"
+                ok, res = _download_video(url, None, "", Path(out_path), timeout=120)
+                if ok:
+                    return True, str(out_path)
+                return False, f"Gagal mengunduh hasil Sync.so: {res}"
+            if status in ("FAILED", "REJECTED", "NO_OP"):
+                return False, f"Sync.so {status}: {d.get('error') or d.get('errorCode') or 'tanpa detail'}"
+            last = f"status {status}"
+        return False, last
+    except Exception as e:
+        return False, str(e)
+
+
 def generate(project_id, text="", image_path=None, audio_path=None, voice="female",
             preset="1080x1920", duration_sec=None, quality="720p", retries=None,
             on_progress=None, history_cb=None, custom_w=None, custom_h=None,
@@ -325,14 +377,32 @@ def generate(project_id, text="", image_path=None, audio_path=None, voice="femal
 
     result_video, result_err = None, None
     if image_path:
-        note("Menghubungi model AI (Space)...")
-        ok, info = call_space_api(image_path, audio_path, project_dir / "_space_output.mp4")
-        if ok:
-            result_video = info
-            note("Lip-sync selesai di Space; hasil video dipakai.")
-        else:
-            result_err = info
-            note(f"Space belum mengembalikan file yang bisa dipakai: {info}")
+        provider = (s.get("render_provider") or "auto").strip().lower()
+        if provider in ("auto", "sync"):
+            key = s.get("api_key_sync") or os.getenv("SYNC_SO_API_KEY") or ""
+            if key:
+                note("Menghubungi Sync.so untuk lip-sync...")
+                ok, info = syncso_generate(image_path, audio_path, project_dir / "_syncso_output.mp4",
+                                          key=s.get("api_key_sync") or os.getenv("SYNC_SO_API_KEY") or "")
+                if ok:
+                    result_video = info
+                    note("Lip-sync selesai di Sync.so; hasil video dipakai.")
+                else:
+                    result_err = info
+                    note(f"Sync.so belum mengembalikan file yang bisa dipakai: {info}")
+            else:
+                note("Sync.so belum ada API key; lanjut ke Space.")
+        if result_video is None and provider in ("auto", "space"):
+            note("Menghubungi model AI (Space)...")
+            ok, info = call_space_api(image_path, audio_path, project_dir / "_space_output.mp4")
+            if ok:
+                result_video = info
+                note("Lip-sync selesai di Space; hasil video dipakai.")
+            else:
+                result_err = info
+                note(f"Space belum mengembalikan file yang bisa dipakai: {info}")
+        if result_video is None and provider == "sync" and not s.get("auto_fallback", True):
+            return {"ok": False, "error": result_err or "Gagal generate", "log": log}
     else:
         note("Tidak ada gambar input — model wajah tidak dapat dipakai, pakai animasi.")
 

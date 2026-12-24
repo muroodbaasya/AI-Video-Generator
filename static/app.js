@@ -492,6 +492,7 @@ function updateKeyStatus(s) {
     ["api_key_wav2lip", "Wav2Lip/Space"],
     ["api_key_elevenlabs", "ElevenLabs"],
     ["api_key_video", "Video/Custom"],
+    ["api_key_sync", "Sync.so"],
   ].filter(([k]) => s["has_" + k]).map(([, label]) => label);
 
   $("#chatKeyStatus").textContent = chatKeys.length
@@ -511,12 +512,14 @@ function renderSettingsForm() {
   $("#apiEndpoint").value = s.api_endpoint || "https://manavisrani07-gradio-lipsync-wav2lip.hf.space";
   $("#renderModel").value = s.render_model || "kuning233/wav2lip-hf";
   $("#elevenlabsVoiceId").value = s.elevenlabs_voice_id || "";
+  const rp = $("#renderProvider");
+  if (rp) rp.value = s.render_provider || "auto";
   $("#autoFallback").checked = !!s.auto_fallback;
   $("#retryAttempts").value = s.retry_attempts ?? 2;
 
   // Key tidak dikirim kembali oleh API untuk keamanan; biarkan kosong.
   ["apiKeyMistral", "apiKeyOpenAI", "apiKeyCustom", "apiKeyHuggingFace",
-   "apiKeyWav2Lip", "apiKeyElevenLabs", "apiKeyVideo"].forEach(id => {
+   "apiKeyWav2Lip", "apiKeyElevenLabs", "apiKeyVideo", "apiKeySync"].forEach(id => {
     const node = $(`#${id}`);
     if (node) node.value = "";
   });
@@ -533,6 +536,7 @@ async function saveSettings() {
     elevenlabs_voice_id: $("#elevenlabsVoiceId").value.trim(),
     auto_fallback: $("#autoFallback").checked,
     retry_attempts: parseInt($("#retryAttempts").value) || 0,
+    render_provider: ($("#renderProvider").value || "auto"),
     api_key_mistral: $("#apiKeyMistral").value.trim(),
     api_key_openai: $("#apiKeyOpenAI").value.trim(),
     api_key_custom: $("#apiKeyCustom").value.trim(),
@@ -540,6 +544,7 @@ async function saveSettings() {
     api_key_wav2lip: $("#apiKeyWav2Lip").value.trim(),
     api_key_elevenlabs: $("#apiKeyElevenLabs").value.trim(),
     api_key_video: $("#apiKeyVideo").value.trim(),
+    api_key_sync: $("#apiKeySync").value.trim(),
   };
   try {
     const r = await api("/api/settings", {
@@ -564,6 +569,7 @@ async function testKey(provider) {
     elevenlabs: ["#apiKeyElevenLabs", null, null],
     wav2lip: ["#apiKeyWav2Lip", "#apiEndpoint", null],
     video: ["#apiKeyVideo", "#apiEndpoint", null],
+    sync: ["#apiKeySync", null, null],
   };
   const pair = inputs[provider] || ["#apiKeyCustom", null, null];
   const keyInput = $(pair[0]);

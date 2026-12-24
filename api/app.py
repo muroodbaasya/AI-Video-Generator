@@ -133,6 +133,7 @@ KEY_FIELDS = [
     "api_key_mistral",
     "api_key_huggingface",
     "api_key_video",
+    "api_key_sync",
 ]
 
 
@@ -280,10 +281,13 @@ def api_settings_test():
         "elevenlabs": "api_key_elevenlabs",
         "wav2lip": "api_key_wav2lip",
         "custom": "api_key_custom",
+        "sync": "api_key_sync",
         "video": "api_key_video",
     }.get(provider)
     if not key and saved_key:
         key = s.get(saved_key) or ""
+    if provider == "sync" and not key:
+        key = os.getenv("SYNC_SO_API_KEY") or ""
 
     def fail(message):
         return _chat_result(False, message)
@@ -349,7 +353,14 @@ def api_settings_test():
                 return fail(f"Endpoint video menolak key (HTTP {r.status_code}); cek kunci/akses provider.")
             return fail(f"Endpoint video merespons HTTP {r.status_code}.")
 
-        return fail("Provider tidak dikenal. Pilih Mistral, OpenAI, Hugging Face, ElevenLabs, Wav2Lip, Custom, atau Video.")
+        if provider == "sync":
+            r = requests.get("https://api.sync.so/v2/models",
+                             headers={"x-api-key": key}, timeout=20)
+            if r.status_code == 200:
+                return _chat_result(True, "Kunci Sync.so terbaca dan model tersedia.")
+            return fail(f"Sync.so menolak kunci (HTTP {r.status_code}).")
+
+        return fail("Provider tidak dikenal. Pilih Mistral, OpenAI, Hugging Face, ElevenLabs, Wav2Lip, Custom, Video, atau Sync.so.")
     except Exception as e:
         return fail("Uji gagal: " + _redact(str(e), key))
 
